@@ -112,7 +112,7 @@ The names are ours, from direction and timing.
 
 | Payload byte | Seen | Meaning | |
 | --- | --- | --- | --- |
-| 0 | `D0`-`D7` on one sensor, mostly `EC`-`EF` on the other | unknown. Same in all repeats of a change, but usually 2 higher in the first report of a heartbeat, see [section 6](#6-timing-and-exchange) | [G] |
+| 0 | `D0`-`D7` on one sensor, mostly `EC`-`EF` on the other | unknown. Same in all repeats of a change, but bit 1 usually set in the first report of a heartbeat, see [section 6](#6-timing-and-exchange) | [G] |
 | 1 | `D4`, `D5` | **`D4` = wet, `D5` = dry** | [C] |
 | 2-4 | `79 82 AD` | same on both sensors; perhaps contains the type | [G] |
 | 5 | `7D`, `7E` | constant for each sensor, also in its broadcasts | [C], meaning unknown |
@@ -137,12 +137,18 @@ fit a constant. Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected poly
   0.1 s. [C], two sensors. About 6 s later, one sensor sent its state on 434.75 MHz, and the hub acknowledged it. [C] Nothing
   else was heard on the five channels in between. So the ID of the hub in this answer may be all that a sensor
   needs. [L] How it learns the channel is unknown.
-- **Heartbeat**: a sensor repeats its state without a change, in groups of up to three reports. Both MS400 did so about
-  every 306 s, for as long as they were recorded (15 minutes). [C] `lastActiveTime` of published MS400s
-  advanced by 304 s, or about 4 × 304 s. [P] Some expected groups were not heard, for unknown reasons.
+- **Heartbeat**: a sensor repeats its state without a change, in groups of up to three reports. Both MS400 did so every
+  303 to 305 s. [C] `lastActiveTime` of published MS400s
+  advanced by 304 s, or about 4 × 304 s. [P] Heartbeats are not skipped: in two recordings
+  of about 40 minutes all 29 were received and acknowledged, and both sensors kept their rhythm over the hour in between. [C]
+  Gaps in other recordings came with a weaker signal, so the receiver most likely missed those messages. [L] On
+  434.75 MHz, where the hub answered at once, each heartbeat was a single report. [C]
 - In heartbeats, payload byte 0 of the first report was usually 2 higher than in the repeats: `D3 D1 D1`, `D2 D0 D0`,
   `EF ED ED`. One such group was acknowledged by the hub. Repeats of a real change never differed in
-  this byte. So it may tell a heartbeat from a change. [G]
+  this byte. In other words, bit 1 (`02`) of byte 0 seems to mark the first report of a heartbeat. [L] It was set in 49 of
+  51 reports that came one heartbeat interval after the last message, and clear in 22 of 25 changes and repeats. The five
+  exceptions are not explained, so do not rely on it. The other bits change slowly, for example `D3` all morning and
+  `D2` all evening on one sensor, so they may hold a measured value such as the battery voltage. [G]
 
 **Two ways of working.** [C] for what was seen, [G] for the explanation:
 
@@ -246,8 +252,7 @@ a recording of a suspected device would settle it.
 
 | Question | What would help |
 | --- | --- |
-| Are heartbeats really skipped, or missed by the receiver? | recording for some hours on a fixed channel |
-| Payload byte 0 | frames with a fresh and a weak battery, and near and far from the hub |
+| Payload byte 0: does bit 1 mark a heartbeat, and what is in the other bits? | frames with a fresh and a weak battery, and near and far from the hub |
 | Payload bytes 2-6: type, version, battery? | frames of other models and more MS400s |
 | Is the payload scrambled, and how? | a frame whose values are known, best a temperature |
 | Is the sensor ID the end of the sub-device ID? | the sub-device ID from the hub API |

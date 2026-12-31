@@ -4,7 +4,7 @@
 #include "meross_protocol.h"
 
 #define MEROSS_MAX_DEVICES 16
-// An MS400 sends every 306 s. Two of these in a row may be missed before it counts as silent.
+// An MS400 sends every 304 s. Two of these in a row may be missed before it counts as silent.
 #define MEROSS_ACTIVE_MS   (11 * 60 * 1000)
 // An answer that comes later than this belongs to a message that was not received
 #define MEROSS_ANSWER_MS   500
