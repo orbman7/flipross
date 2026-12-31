@@ -1,0 +1,274 @@
+# The Meross 434 MHz radio protocol
+
+What is known about the sub-GHz radio link between Meross hubs and their battery-powered sensors,
+valves and timers, for anyone who wants to write a receiver or to investigate further. It is unofficial.
+No public documentation of this link was found, neither by Meross nor by others.
+
+This document was created as part of the [Flipross app for Flipper Zero](../README.md) and is a
+**work in progress**: parts are incomplete and may turn out to be wrong. Only one device type,
+the leak sensor MS400, was actually received so far.
+
+Each statement has a mark for how sure it is:
+
+- **[C]** certain: measured or decoded many times
+- **[L]** likely: several facts agree
+- **[G]** guess: a single hint
+- **[P]** published by others, not checked here (see [Sources](#12-sources))
+
+The measurements come from two MS400 leak sensors and one hub in Europe, recorded with a Flipper Zero on
+31 December 2026: more than 80 valid frames, before and after a firmware upgrade of the hub. All IDs in this document are
+invented, except those quoted from published sources.
+
+Contents: [1 Overview](#1-overview) · [2 Radio](#2-radio-layer) · [3 Frame](#3-frame) ·
+[4 Addresses](#4-addresses) · [5 Messages](#5-messages) · [6 Timing](#6-timing-and-exchange) ·
+[7 Application layer](#7-application-layer) · [8 Devices](#8-devices) ·
+[9 Similar protocols and other brands](#9-similar-protocols-and-other-brands) ·
+[10 Receiver](#10-writing-a-receiver) · [11 Open questions](#11-open-questions) ·
+[12 Sources](#12-sources) · [13 Test frames](#13-test-frames)
+
+## 1. Overview
+
+- A sensor sends a short **report** when its state changes, and about every 5 minutes as a heartbeat [L]. The hub answers with an **acknowledgement**. [C]
+- The hub was never heard polling a sensor. [C] for the recorded time, about 30 minutes
+- Header, addresses and checksum are readable. The payload looks lightly scrambled, but it does not change
+  from message to message, so it is not encrypted with a counter or a random number. [L]
+- The hub passes the state on to the cloud, HomeKit or Matter over Wi-Fi or Ethernet. That side is
+  documented by others, see [section 7](#7-application-layer). [P]
+
+## 2. Radio layer
+
+| Property | Value | |
+| --- | --- | --- |
+| Modulation | 2-FSK, bits sent directly (NRZ), highest bit first | [C] |
+| Bit rate | 9600 bit/s (104.17 µs per bit) | [C] |
+| Deviation | about ±37 kHz | [L] |
+| Occupied bandwidth | 91 kHz (20 dB), 105 kHz (99 %) for the MS400 | [P] |
+| Preamble | alternating bits: about 140 for sensors, 80 for the hub | [C] |
+| Sync word | `2D D4` | [C] |
+| Whitening, FEC, Manchester | none | [C] |
+| Transmit power | at most 10 mW (10 dBm) in the EU manuals | [P] |
+
+At 10 kbit/s, a receiver gains bits in the long run of zeros in the header, and the checksum fails.
+
+**Channels.** The FCC reports list five channels, 250 kHz apart. [P]
+
+| MHz | Filed for | Heard here |
+| --- | --- | --- |
+| 433.75 | SSR01 | nothing, in 15 minutes |
+| 434.00 | all | broadcasts of a sensor, probably while pairing [C] |
+| 434.25 | MS200, MST100, SSR01 | reports, after the hub upgrade [C] |
+| 434.50 | MS200, MST100, SSR01 | nothing |
+| 434.75 | MS200, MST100, SSR01 | acknowledgements [C]; reports before the hub upgrade [C] |
+
+The hub API has the fields `workChl`, `curChl` and `nvdmChl`; published values are 1, 2 and 7. [P] So the
+channel probably depends on the hub and can change. [L] How these numbers map to MHz is unknown.
+
+**Chips.** The MS400 and MS200H contain an AMICCOM A9129, a sub-GHz radio with an 8051 processor. [P] The MST100
+has a separate radio module with a 15.360 MHz crystal, exactly 1600 × 9600 Hz, which fits the same bit rate. [L]
+The FCC report of the MS400 names the MS100, MS200, MS300, GS559A and MA100 as having the same circuit and
+radio module. [P]
+
+## 3. Frame
+
+After the sync word. Numbers are big-endian, values in hexadecimal.
+
+| Offset | Size | Meaning | |
+| --- | --- | --- | --- |
+| 0 | 1 | L: length without this byte and the checksum, so total - 2 | [C] |
+| 1 | 1 | always `33` | [C], meaning unknown |
+| 2 | 4 | destination ID, `FFFFFFFF` = everyone | [C] |
+| 6 | 4 | source ID | [C] |
+| 10 | 6 | always zero; perhaps for repeaters | [C] / [G] |
+| 16 | 1 | L again | [C] |
+| 17 | 1 | message type | [C] |
+| 18 | 1 | always `0F` | [C], meaning unknown |
+| 19 | L - 18 | payload | [C] |
+| L + 1 | 1 | CRC-8, polynomial `07`, initial value `00`, not reflected, over all bytes before it | [C] |
+
+## 4. Addresses
+
+Every device has a 32-bit ID.
+
+- **Hub**: probably the last four bytes of its MAC address. [L] The hub received here has an ID beginning with
+  `E9`, and in published data five of six `hubId` values begin with `E9` and one with `AE`. Two known Meross MAC
+  prefixes are `48:E1:E9` and `C4:E7:AE`. [P] The same `hubId` is reported by the hub API as a decimal number. [L]
+- **Sensor**: probably the last 8 digits of the 12-digit sub-device ID in the hub API. [L] Both MS400 here have radio IDs
+  beginning with `1020`, and a published MS400 has the sub-device ID `1500 10206190`. [P]
+- The first four digits of the sub-device ID give the model, see [section 8](#8-devices). They are **not** in the radio
+  ID, so the model cannot be read from the header.
+
+## 5. Messages
+
+| Type | Direction | Payload | |
+| --- | --- | --- | --- |
+| `64` report | sensor to hub | 7 bytes (MS400) | [C] |
+| `65` acknowledgement | hub to sensor | 1 byte, always `CD` | [C] |
+| `66` broadcast | sensor to everyone | 3 bytes, always `CD D7 7D` | [C], one sensor |
+
+The names are ours, from direction and timing.
+
+### Report of the MS400
+
+| Payload byte | Seen | Meaning | |
+| --- | --- | --- | --- |
+| 0 | `D0`-`D7` on one sensor, `EC`-`EF` on the other | unknown. Same in all repeats of a change, but `D3`, `D1`, `D1` in heartbeats, see [section 6](#6-timing-and-exchange) | [G] |
+| 1 | `D4`, `D5` | **`D4` = wet, `D5` = dry** | [C] |
+| 2-4 | `79 82 AD` | same on both sensors; perhaps contains the type | [G] |
+| 5 | `7D`, `7E` | constant for each sensor | [C], meaning unknown |
+| 6 | `AE` | same on both sensors | [C], meaning unknown |
+
+### Is the payload scrambled?
+
+`CD` for a plain acknowledgement and `D4`/`D5` for a flag suggest a fixed XOR mask. [G] With `CD D5` as the mask, the
+acknowledgement would be 0, dry 0 and wet 1. This is not proven: one mask byte per position can always be chosen to
+fit a constant. Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected polynomials) gave no convincing match.
+
+## 6. Timing and exchange
+
+- **Airtime**: about 39 ms for a report, 27 ms for an acknowledgement. [C]
+- **Acknowledgement**: starts about 20 ms after the report ended (hub before the upgrade), or 35-50 ms (after). [C]
+- **Repeats**: after the hub upgrade, each change was sent up to three times, 0.6-1 s apart, even if the first one was
+  acknowledged. [C] Before the upgrade only 434.75 MHz was recorded, so repeats elsewhere would have been missed.
+- **Broadcast**: every 3.127 s for about 80 s on 434.00 MHz, while the LED of the sensor flashed rapidly. [C] That is
+  probably pairing mode [L], which is started by bridging the probes three times within 5 s. [P]
+- **Heartbeat**: one MS400 repeated its state (dry) without any change after about 5 minutes: two groups of three
+  reports, 306 s apart, on 434.25 MHz. [C] for these two, [L] as a rule: `lastActiveTime` of published MS400s
+  advanced by 304 s, or about 4 × 304 s. [P] The other MS400 was not heard in the same 10 minutes, and an
+  earlier 10-minute recording had no heartbeat at all. The reason is unknown.
+- In both heartbeats, payload byte 0 was `D3` in the first report and `D1` in the two repeats. A third group with the
+  same pattern, in an earlier recording, was acknowledged by the hub. Repeats of a real change never differed in
+  this byte. So it may tell a heartbeat from a change. [G]
+
+## 7. Application layer
+
+What the hub offers on its local HTTP and MQTT API, as documented by the projects
+[meross_lan](https://github.com/krahabb/meross_lan) and
+[MerossIot](https://github.com/albertogeniola/MerossIot). [P] The radio payload has to carry this information in
+some form, so it is a guide to what the unknown bytes may contain. How the two are related is mostly unknown.
+
+| API | Content |
+| --- | --- |
+| `Appliance.System.All` | digest of the hub: `hubId`, channel fields, list of sub-devices with `id`, `status`, `lastActiveTime` |
+| leak sensor | `latestWaterLeak` (0/1), `latestSampleTime`, `syncedTime`, `sample`: the last changes with their times |
+| `Appliance.Hub.Battery` | `value`, apparently in % |
+| MS100 | also `voltage`, about 2162-2624, probably mV |
+| `Appliance.Hub.PairSubDev` | exists, content unknown |
+| valves, timers | also commands: target temperature, mode, on/off |
+
+| API value (MS400) | On the radio |
+| --- | --- |
+| `latestWaterLeak` | payload byte 1 [C] |
+| times | not in the frame; probably added by the hub [L] |
+| battery | unknown |
+| `hubId`, `id` | see [section 4](#4-addresses) |
+
+## 8. Devices
+
+Meross products with this radio, as far as known. "Use" is what the function requires; only the
+MS400 was received.
+
+| Model | Function | Type code | Evidence for 433/434 MHz | Use of the protocol |
+| --- | --- | --- | --- | --- |
+| MSH300, MSH300HK | hub | - | product data | receives, acknowledges [G] |
+| MSH400, MSH400HK, MSH420HK, MSH430MA, MSH450, MSH450MA | hub | - | FCC (MSH24): 434 MHz | receives, acknowledges [L] |
+| MSH450P | hub, also Bluetooth | - | product data | as above [G] |
+| **MS400**, MS400H | leak | `1500` | FCC: 434 MHz; **received** | report on change [C], heartbeat [L] |
+| MS405, MS405H | leak | `1510` | product data | probably as MS400 [G] |
+| MS200, MS200H, MS200P, MS200PH | door, window | `1600` | FCC: 4 channels | report on change [L] |
+| MS300, MS300H | motion | ? | named in the MS400 report | report on change [G] |
+| MS100, MS100H | temperature, humidity | `1200` | named in the MS400 report | reports of values [L] |
+| MS100F | temperature, humidity | `3900` | named in the MS400 report | on ±0.3 °C or ±5 %, else every 10 min [P] |
+| MS130, MS130H | temperature, humidity, display | `1A00` | manual | reports; perhaps settings from the hub [G] |
+| SSR01 | temperature, humidity | ? | FCC: 5 channels | reports of values [L] |
+| GS559A, GS559AH | smoke | `2800` | named in the MS400 report | alarm; linked alarms, so probably also commands [G] |
+| MA100, MA100H | smoke, probably | ? | named in the MS400 report | unknown |
+| MA151, MA151H | smoke | `1800` | product data | alarm; linked alarms [G] |
+| MTS100 | radiator valve | `0100` | product data | **two-way**: values and target temperature [L] |
+| MTS150 | radiator valve | `0300` | product data | **two-way** [L] |
+| MTS150P | radiator valve | `1300` | only from its hub | **two-way** [G] |
+| MST100 | sprinkler timer | `1B00` | FCC: 4 channels | **two-way**: on/off [L] |
+| MST200 | double sprinkler timer | `1B10` | product data | **two-way** [L] |
+
+FCC reports give the range, not the protocol. That all of these share the frame of section 3 is likely for those with
+the same radio module, and a guess for the others.
+
+**Not this radio**: MS120, MS220, MS420, MS700 (Bluetooth), MTS155, MTS220B, MS605 (Thread), MS600 (Wi-Fi), and
+all plugs, lamps and garage door openers with only Wi-Fi.
+
+## 9. Similar protocols and other brands
+
+**No match was found.** [C] for the places searched: the decoders of rtl_433, the firmware and apps of the Flipper
+Zero, GitHub repository names, and public code for AMICCOM radios.
+
+- The sync word `2D D4` is a common default of radio chips, and CRC-8 `07` is a standard checksum. Many unrelated devices
+  use them, so they prove nothing. The rtl_433 decoder with the same bit rate, sync word and polynomial (ThermoPro
+  TP86xB) has a different frame.
+- The closest structure is **TI SimpliciTI**: length without itself and the checksum, then a 4-byte destination, a
+  4-byte source and further header fields, also at 9600 bit/s in one product. It has another sync word, a CRC-16 and neither
+  `33` nor the repeated length. So it is a similar design, but not the same protocol. [L]
+- Published example code for AMICCOM radios uses another sync word. No SDK for the A9129 was found.
+
+**Brands.** The FCC reports of the MS400 and MS200 name three brands for the same hardware: **Meross, Refoss and
+Flysocks**. [P] The last two appear to belong to Meross. No Refoss or Flysocks sensor or hub for 433 MHz was found on sale. No
+other maker's product that uses this protocol or pairs with a Meross hub was found. That does not rule one out:
+a recording of a suspected device would settle it.
+
+## 10. Writing a receiver
+
+1. Receive 2-FSK at 9600 bit/s with about 100-160 kHz bandwidth. A CC1101 fits well.
+2. Search for `2D D4` after alternating bits. Read L (19 to 62 is a sensible range), then L + 1 more bytes.
+3. Check byte 1 = `33`, byte 16 = L, and the CRC.
+4. With one radio, go through all channels in less than the 14.6 ms preamble of a sensor. The
+   preamble of the hub is only 8.3 ms, so wait on 434.75 MHz for about 150 ms after a report.
+5. Expect repeats, and use the change of state rather than the number of frames.
+6. Treat unknown types and payload lengths as unknown. Do not apply the meaning of MS400 bytes to other models.
+
+## 11. Open questions
+
+| Question | What would help |
+| --- | --- |
+| Is the heartbeat regular, and why was it missing for one sensor? | recording for some hours |
+| Payload byte 0 | frames with a fresh and a weak battery, and near and far from the hub |
+| Payload bytes 2-6: type, version, battery? | frames of other models and more MS400s |
+| Is the payload scrambled, and how? | a frame whose values are known, best a temperature |
+| Is the hub ID the end of the MAC address? | compare with the MAC address in the Meross app |
+| Is the sensor ID the end of the sub-device ID? | the sub-device ID from the hub API |
+| Channel numbers 1, 2, 7 in MHz; who chooses the channel? | `workChl` of a hub whose radio was recorded |
+| Why did reports move from 434.75 to 434.25 MHz? | recording all channels during a hub restart or upgrade |
+| Pairing: what does the hub answer, and is a key exchanged? | recording while adding a sensor |
+| Meaning of `33`, `0F` and the six zeros | frames of other models, or with a repeater, if one exists |
+| Two-way devices: how does a sleeping valve get a command? | recording a valve or sprinkler timer |
+| Do MSH300 and MSH400/450 behave the same? | recordings with both |
+| Firmware updates of sensors | recording during one |
+| Do other models or brands use this frame? | any recording |
+
+**Security.** No counter or random number was seen that changes with each message, so a recorded message might be accepted
+again. [G] This was not tried.
+
+## 12. Sources
+
+- FCC reports and photos: [MS400](https://fccid.io/2AMUU-MS400), [MS200](https://fccid.io/2AMUU-MS200),
+  [MSH24](https://fccid.io/2AMUU-MSH24) (covers MSH400 to MSH450), [SSR01](https://fccid.io/2AMUU-SSR01),
+  [MST100](https://fccid.io/2AMUU-MST100)
+- [meross_lan](https://github.com/krahabb/meross_lan): hub API, type codes, traces with `hubId` and channels;
+  issues [332](https://github.com/krahabb/meross_lan/issues/332) and
+  [773](https://github.com/krahabb/meross_lan/issues/773) for the MS400
+- [MerossIot](https://github.com/albertogeniola/MerossIot): cloud and local API
+- [Teardown of the MS200H](https://smarthomescene.com/reviews/meross-door-and-window-sensor-ms200h-review-and-home-assistant-integration/)
+- [Reporting of the MS100F](https://tech.scargill.net/meross-ms100f-temperature-humidity-sensor/), quoting Meross support
+- [Pairing of the MS400](https://hometechhacker.com/meross-ms400-smart-leak-sensor-review/)
+- Product data: [Meross shop](https://shop.meross.com), [MSH300 manual](https://manuals.plus/Meross/msh300-smart-wi-fi-hub-manual)
+- [rtl_433](https://github.com/merbanan/rtl_433), [SimpliciTI](https://github.com/x893/SimpliciTI),
+  [A7129 example](https://github.com/ryanchao2012/sub1g-a7129), for comparison
+
+## 13. Test frames
+
+Real frames with invented IDs and a new checksum, starting after the sync word.
+Hub `E9000001`, sensor `10200001`.
+
+```text
+wet        19 33 e9 00 00 01 10 20 00 01 00 00 00 00 00 00 19 64 0f d6 d4 79 82 ad 7d ae 11
+dry        19 33 e9 00 00 01 10 20 00 01 00 00 00 00 00 00 19 64 0f d6 d5 79 82 ad 7d ae 38
+ack        13 33 10 20 00 01 e9 00 00 01 00 00 00 00 00 00 13 65 0f cd 2d
+broadcast  15 33 ff ff ff ff 10 20 00 01 00 00 00 00 00 00 15 66 0f cd d7 7d 93
+```

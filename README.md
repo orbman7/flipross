@@ -1,0 +1,82 @@
+# Flipross
+
+An unofficial **Flipper Zero** app that receives **Meross** sensors and hubs with the Flipper's internal
+radio (434 MHz), without the internet, an account or extra hardware. It only listens and never transmits.
+
+**This is an early version.** Only the water leak sensor MS400 and its hub were received so far. The goal is to
+cover all Meross products with this radio, such as door, temperature and smoke sensors, radiator valves and
+sprinkler timers. Until then the app shows them as unknown and records their data for analysis.
+
+<img src="screenshots/ss0.png" width="256" alt="List of the devices">
+<img src="screenshots/ss1.png" width="256" alt="Details of a leak sensor">
+<img src="screenshots/ss2.png" width="256" alt="Details of an unknown sensor">
+
+The screenshots show invented devices.
+
+- Lists **hubs and sensors** in reach: state, time since the last message, and signal.
+- Shows the last message of each device, with its raw data.
+- Vibrates when a leak sensor becomes wet.
+- Saves all messages, and unknown signals, to the SD card.
+
+**Do not rely on it as a leak alarm.** It can miss messages.
+
+The radio protocol is described in [docs/protocol.md](docs/protocol.md). That document was created as part of this
+project and is still a work in progress.
+
+| Device | Shown |
+| --- | --- |
+| Leak sensor MS400 | wet or dry |
+| Hub | its acknowledgements |
+| Other sensors | `?` or `ON?`/`OFF?`, and the raw bytes, as their format is unknown |
+
+Products with only Wi-Fi, Bluetooth or Thread cannot be received. The
+[list of devices](docs/protocol.md#8-devices) shows which ones use this radio.
+
+Tested with Unleashed, two MS400 and one hub in Europe.
+
+## Usage
+
+[Build the app](#build-and-test), or copy `flipross.fap` to `apps/Sub-GHz/` on the SD card.
+
+Devices appear by themselves when they send, also those of neighbours. An MS400 sends when it becomes wet or
+dry, and usually about every 5 minutes. A hub is only seen when it answers a sensor. So a device that is missing is
+not necessarily dead. The app only receives and saves while it is open.
+
+| Control | Action |
+| --- | --- |
+| Up/Down | Select a device |
+| OK | Open or close its details |
+| Back | Go back; in the list, close the app |
+
+The list shows the ID, the state, the time since the last message and the signal in dBm. The top line counts valid
+messages and unknown signals.
+
+## Files
+
+In `apps_data/flipross/` on the SD card:
+
+- `messages.csv`: every valid message with time, frequency, signal, IDs, type and raw payload.
+- `unknown.bin`: signals with the bit rate of Meross that could not be decoded, up to 4 MB. The format is described in
+  [flipross.c](flipross.c).
+
+**You can help** with a recording of any other Meross device: open the app, use the device, and note what you did
+and when. The files contain the IDs of your devices, so replace them before you publish anything.
+
+## Build and test
+
+Needs [ufbt](https://github.com/flipperdevices/flipperzero-ufbt) with the SDK that matches your firmware's API
+version.
+
+```bash
+ufbt          # build into dist/
+ufbt launch   # build, install and start
+
+# test on a PC
+gcc -std=c11 -Wall -Wextra -Werror -O1 -o /tmp/test_protocol tests/test_protocol.c && /tmp/test_protocol
+```
+
+`meross_protocol.h` does not depend on the Flipper.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Meross is a trademark of its owner; this project is not affiliated with it.
