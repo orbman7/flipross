@@ -18,6 +18,11 @@ jobs:
           gcc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
               -o /tmp/test_protocol tests/test_protocol.c
           /tmp/test_protocol
+      - name: Test the device list
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined \
+              -o /tmp/test_devices tests/test_devices.c
+          /tmp/test_devices
 
   build:
     runs-on: ubuntu-latest

@@ -9,11 +9,13 @@ sprinkler timers. Until then the app shows them as unknown and records their dat
 
 <img src="screenshots/ss0.png" width="256" alt="List of the devices">
 <img src="screenshots/ss1.png" width="256" alt="Details of a leak sensor">
-<img src="screenshots/ss2.png" width="256" alt="Details of an unknown sensor">
+<img src="screenshots/ss2.png" width="256" alt="Details of a sensor known through its hub">
+<img src="screenshots/ss3.png" width="256" alt="Details of a silent sensor of unknown type">
 
 The screenshots show invented devices.
 
-- Lists **hubs and sensors** in reach: state, time since the last message, and signal.
+- Lists **hubs and sensors**, and shows which are **active**: state, time since the last message, and signal.
+- Also lists sensors out of reach of the Flipper, if it hears the hub answer them.
 - Shows the last message of each device, with its raw data.
 - Vibrates when a leak sensor becomes wet.
 - Saves all messages, and unknown signals, to the SD card.
@@ -39,8 +41,8 @@ Tested with Unleashed, two MS400 and one MSH300HK hub in Europe.
 [Build the app](#build-and-test), or copy `flipross.fap` to `apps/Sub-GHz/` on the SD card.
 
 Devices appear by themselves when they send, also those of neighbours. An MS400 sends when it becomes wet or
-dry, and usually about every 5 minutes. A hub is only seen when it answers a sensor. So a device that is missing is
-not necessarily dead. The app only receives and saves while it is open.
+dry, and usually about every 5 minutes. A hub is only seen when it answers a sensor. So a device that is missing or
+silent is not necessarily dead. The app only receives and saves while it is open.
 
 | Control | Action |
 | --- | --- |
@@ -48,8 +50,17 @@ not necessarily dead. The app only receives and saves while it is open.
 | OK | Open or close its details |
 | Back | Go back; in the list, close the app |
 
-The list shows the ID, the state, the time since the last message and the signal in dBm. The top line counts valid
-messages and unknown signals.
+Each line shows the ID, the state, the time since the device last sent something, and the signal in dBm.
+
+| Sign | Meaning |
+| --- | --- |
+| Filled dot | **Active**: it has sent something in the last 11 minutes. An MS400 can miss two of its regular reports before this ends. |
+| Empty circle, `silent` | Nothing for longer than that. It may be out of reach, off, or of a type that rarely sends. |
+| `hub` instead of dBm | The Flipper did not receive its last message, but heard the hub answer it. So the sensor works and has contact with the hub. |
+| `DRY?`, `WET?` | The last state received, which may have changed since. |
+
+A hub counts as active when it answers a sensor. The top line shows how many devices are active, and counts valid messages
+and unknown signals (`unk`). The list starts empty each time the app is opened.
 
 ## Files
 
@@ -71,11 +82,12 @@ version.
 ufbt          # build into dist/
 ufbt launch   # build, install and start
 
-# test on a PC
+# tests on a PC
 gcc -std=c11 -Wall -Wextra -Werror -O1 -o /tmp/test_protocol tests/test_protocol.c && /tmp/test_protocol
+gcc -std=c11 -Wall -Wextra -Werror -O1 -o /tmp/test_devices tests/test_devices.c && /tmp/test_devices
 ```
 
-`meross_protocol.h` does not depend on the Flipper.
+The `meross_*.h` files do not depend on the Flipper.
 
 ## License
 

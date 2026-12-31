@@ -10,7 +10,7 @@
 #include <storage/storage.h>
 #include <lib/subghz/devices/devices.h>
 #include <lib/subghz/devices/cc1101_int/cc1101_int_interconnect.h>
-#include "meross_protocol.h"
+#include "meross_devices.h"
 
 #define DIR          EXT_PATH("apps_data/flipross")
 #define CSV_PATH     DIR "/messages.csv"
@@ -19,7 +19,6 @@
 #define CHUNK        128
 #define RAW_MAX      1536
 #define RAW_MIN_MS   10 // shorter signals are ignored
-#define MAX_DEVICES  16
 #define MAX_PENDING  8
 #define ROWS         5
 #define ALIVE_MS     (10 * 60 * 1000)
@@ -41,14 +40,6 @@ static uint8_t preset[] = {
 };
 
 typedef struct {
-    uint32_t id, peer, last_tick, count, freq;
-    MerossKind kind;
-    int8_t state; // 1 active, 0 idle, -1 unknown
-    int16_t rssi;
-    MerossMsg last;
-} Device;
-
-typedef struct {
     uint32_t ts, freq;
     int16_t rssi;
     MerossMsg msg;
@@ -60,8 +51,8 @@ typedef struct {
     NotificationApp* notif;
     volatile bool stop;
     // Shared with the GUI, guarded by mutex
-    Device devices[MAX_DEVICES];
-    uint8_t count, selected, scroll;
+    MerossDevices devices;
+    uint8_t selected, scroll;
     bool details, error;
     uint32_t messages, unknown;
     // Radio thread only
@@ -79,8 +70,8 @@ static void capture_cb(bool level, uint32_t duration, void* ctx) {
 
 // ---- Screen ----
 
-static void fmt_age(char* s, size_t n, uint32_t tick) {
-    uint32_t sec = (furi_get_tick() - tick) / 1000;
+static void fmt_age(char* s, size_t n, uint32_t ms) {
+    uint32_t sec = ms / 1000;
     if(sec < 100)
         snprintf(s, n, "%lus", sec);
     else if(sec < 6000)
@@ -89,11 +80,14 @@ static void fmt_age(char* s, size_t n, uint32_t tick) {
         snprintf(s, n, "%luh", sec / 3600);
 }
 
-static const char* state_name(const Device* x) {
+// A question mark means that the state is not certain
+static const char* state_name(const MerossDevice* x, uint32_t now) {
     if(x->kind == MerossKindHub) return "Hub";
     if(x->state < 0) return "?";
-    if(x->kind == MerossKindLeak) return x->state ? "WET" : "DRY";
-    return x->state ? "ON?" : "OFF?"; // same flag, but its meaning is not verified for this type
+    if(x->kind != MerossKindLeak) return x->state ? "ON?" : "OFF?"; // not verified for this type
+    if(meross_via_hub(x) || !meross_active(x, now)) // may have changed since
+        return x->state ? "WET?" : "DRY?";
+    return x->state ? "WET" : "DRY";
 }
 
 static const char* kind_name(MerossKind k) {
@@ -102,17 +96,28 @@ static const char* kind_name(MerossKind k) {
     return k == MerossKindSensor ? "Sensor, unknown type" : "Unknown device";
 }
 
-static void draw_details(Canvas* c, const Device* x) {
+static void draw_details(Canvas* c, const MerossDevice* x) {
     char s[48], age[12];
-    fmt_age(age, sizeof(age), x->last_tick);
+    uint32_t now = furi_get_tick();
     snprintf(s, sizeof(s), "%08lX", x->id);
     canvas_set_font(c, FontPrimary);
     canvas_draw_str(c, 0, 9, s);
+    canvas_draw_str_aligned(c, 127, 9, AlignRight, AlignBottom, state_name(x, now));
     canvas_set_font(c, FontSecondary);
-    snprintf(s, sizeof(s), "%s, %s ago", state_name(x), age);
-    canvas_draw_str_aligned(c, 127, 9, AlignRight, AlignBottom, s);
     canvas_draw_line(c, 0, 11, 127, 11);
-    canvas_draw_str(c, 0, 21, kind_name(x->kind));
+    fmt_age(age, sizeof(age), meross_age(x, now));
+    if(!meross_active(x, now))
+        snprintf(s, sizeof(s), "SILENT for %s", age);
+    else
+        snprintf(s, sizeof(s), "Active, %s %s ago", meross_via_hub(x) ? "via hub" : "heard", age);
+    canvas_draw_str(c, 0, 21, s);
+    canvas_draw_str(c, 0, 31, kind_name(x->kind));
+    if(!x->heard) {
+        canvas_draw_str(c, 0, 41, "Only known from its hub");
+        snprintf(s, sizeof(s), "%08lX, never received", x->peer);
+        canvas_draw_str(c, 0, 51, s);
+        return;
+    }
     snprintf(
         s,
         sizeof(s),
@@ -121,48 +126,60 @@ static void draw_details(Canvas* c, const Device* x) {
         x->freq / 10000 % 100,
         x->rssi,
         x->count);
-    canvas_draw_str(c, 0, 31, s);
+    canvas_draw_str(c, 0, 41, s);
     if(x->peer == 0xFFFFFFFF)
         snprintf(s, sizeof(s), "To: everyone (type %02X)", x->last.type);
     else
         snprintf(s, sizeof(s), "To: %08lX (type %02X)", x->peer, x->last.type);
-    canvas_draw_str(c, 0, 41, s);
-    for(int row = 0; row < 2; row++) { // raw payload, up to 16 bytes
-        int n = 0;
-        s[0] = 0;
-        for(int i = row * 8; i < row * 8 + 8 && i < x->last.payload_len; i++)
-            n += snprintf(s + n, sizeof(s) - n, "%02X ", x->last.payload[i]);
-        canvas_draw_str(c, 0, 52 + row * 10, s);
-    }
+    canvas_draw_str(c, 0, 51, s);
+    int n = 0;
+    s[0] = 0;
+    for(int i = 0; i < 8 && i < x->last.payload_len; i++) // more is only in the file
+        n += snprintf(s + n, sizeof(s) - n, "%02X ", x->last.payload[i]);
+    if(x->last.payload_len > 8) snprintf(s + n, sizeof(s) - n, "..");
+    canvas_draw_str(c, 0, 62, s);
 }
 
 static void draw_list(Canvas* c, const App* a) {
     char s[48];
+    uint32_t now = furi_get_tick();
+    const MerossDevices* d = &a->devices;
+    int active_count = 0;
+    for(int i = 0; i < d->count; i++)
+        active_count += meross_active(&d->items[i], now);
     canvas_set_font(c, FontSecondary);
-    snprintf(s, sizeof(s), "Devices %u", a->count);
+    snprintf(s, sizeof(s), "Active %d of %u", active_count, d->count);
     canvas_draw_str(c, 0, 8, s);
-    snprintf(s, sizeof(s), "msg %lu  unknown %lu", a->messages, a->unknown);
+    snprintf(s, sizeof(s), "msg %lu  unk %lu", a->messages, a->unknown);
     canvas_draw_str_aligned(c, 127, 8, AlignRight, AlignBottom, s);
     canvas_draw_line(c, 0, 10, 127, 10);
-    if(!a->count) {
+    if(!d->count) {
         canvas_draw_str(c, 2, 28, "Listening, never transmitting");
-        canvas_draw_str(c, 2, 42, "Devices appear when they send,");
-        canvas_draw_str(c, 2, 52, "sensors only on a change");
+        canvas_draw_str(c, 2, 42, "Waiting for devices to send,");
+        canvas_draw_str(c, 2, 52, "which can take 5 minutes");
     }
-    for(int i = 0; i < ROWS && i + a->scroll < a->count; i++) {
-        int k = i + a->scroll, y = 20 + i * 11;
-        const Device* x = &a->devices[k];
+    for(int i = 0; i < ROWS && i + a->scroll < d->count; i++) {
+        int k = i + a->scroll, y = 19 + i * 11;
+        const MerossDevice* x = &d->items[k];
         if(k == a->selected) {
-            canvas_draw_box(c, 0, y - 9, 128, 11);
+            canvas_draw_box(c, 0, y - 8, 128, 10);
             canvas_set_color(c, ColorWhite);
         }
+        bool active = meross_active(x, now);
+        if(active)
+            canvas_draw_disc(c, 4, y - 4, 3);
+        else
+            canvas_draw_circle(c, 4, y - 4, 3);
         snprintf(s, sizeof(s), "%08lX", x->id);
-        canvas_draw_str(c, 2, y, s);
-        canvas_draw_str(c, 54, y, state_name(x));
-        fmt_age(s, sizeof(s), x->last_tick);
-        canvas_draw_str_aligned(c, 102, y, AlignRight, AlignBottom, s);
-        snprintf(s, sizeof(s), "%d", x->rssi);
-        canvas_draw_str_aligned(c, 126, y, AlignRight, AlignBottom, s);
+        canvas_draw_str(c, 11, y, s);
+        canvas_draw_str(c, 58, y, active ? state_name(x, now) : "silent");
+        fmt_age(s, sizeof(s), meross_age(x, now));
+        canvas_draw_str_aligned(c, 105, y, AlignRight, AlignBottom, s);
+        if(meross_via_hub(x))
+            strlcpy(s, "hub", sizeof(s)); // no signal of its own
+        else
+            snprintf(s, sizeof(s), "%d", x->rssi);
+        canvas_draw_str_aligned(c, 127, y, AlignRight, AlignBottom, s);
         canvas_set_color(c, ColorBlack);
     }
 }
@@ -171,7 +188,7 @@ static void draw_cb(Canvas* c, void* ctx) {
     App* a = ctx;
     furi_mutex_acquire(a->mutex, FuriWaitForever);
     if(a->details)
-        draw_details(c, &a->devices[a->selected]);
+        draw_details(c, &a->devices.items[a->selected]);
     else
         draw_list(c, a);
     if(a->error) {
@@ -190,11 +207,11 @@ static void input_cb(InputEvent* e, void* ctx) {
             a->details = false;
         else
             a->stop = true;
-    } else if(e->key == InputKeyDown && a->selected + 1 < a->count) {
+    } else if(e->key == InputKeyDown && a->selected + 1 < a->devices.count) {
         a->selected++;
     } else if(e->key == InputKeyUp && a->selected) {
         a->selected--;
-    } else if(e->key == InputKeyOk && a->count) {
+    } else if(e->key == InputKeyOk && a->devices.count) {
         a->details = !a->details;
     }
     if(a->selected < a->scroll) a->scroll = a->selected;
@@ -306,34 +323,12 @@ static void save_unknown(App* a, Storage* st, size_t ch, float rssi) {
 static void handle_msg(App* a, const MerossMsg* m, uint32_t freq, int rssi) {
     if(a->pending_count < MAX_PENDING)
         a->pending[a->pending_count++] = (Pending){furi_hal_rtc_get_timestamp(), freq, rssi, *m};
-    int state = meross_state(m);
-    MerossKind kind = meross_kind(m);
-    bool alarm = false;
 
     furi_mutex_acquire(a->mutex, FuriWaitForever);
     a->messages++;
-    Device* x = NULL;
-    for(int i = 0; i < a->count; i++)
-        if(a->devices[i].id == m->src) x = &a->devices[i];
-    if(!x && a->count < MAX_DEVICES) {
-        x = &a->devices[a->count++];
-        memset(x, 0, sizeof(Device));
-        x->id = m->src;
-        x->state = -1;
-    }
-    if(x) {
-        if(kind != MerossKindUnknown) x->kind = kind;
-        alarm = kind == MerossKindLeak && state == 1 && x->state != 1;
-        if(m->type == MerossTypeReport) x->state = state;
-        x->last_tick = furi_get_tick();
-        x->peer = m->dst;
-        x->freq = freq;
-        x->rssi = rssi;
-        x->count++;
-        x->last = *m;
-    }
+    bool wet = meross_devices_update(&a->devices, m, freq, rssi, furi_get_tick());
     furi_mutex_release(a->mutex);
-    if(alarm) {
+    if(wet) {
         notification_message(a->notif, &sequence_display_backlight_on);
         notification_message(a->notif, &sequence_double_vibro);
     }
