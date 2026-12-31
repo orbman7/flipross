@@ -32,7 +32,7 @@ project and is still a work in progress.
 Products with only Wi-Fi, Bluetooth or Thread cannot be received. The
 [list of devices](docs/protocol.md#8-devices) shows which ones use this radio.
 
-Tested with Unleashed, two MS400 and one hub in Europe.
+Tested with Unleashed, two MS400 and one MSH300HK hub in Europe.
 
 ## Usage
 

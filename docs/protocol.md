@@ -15,7 +15,8 @@ Each statement has a mark for how sure it is:
 - **[G]** guess: a single hint
 - **[P]** published by others, not checked here (see [Sources](#12-sources))
 
-The measurements come from two MS400 leak sensors and one hub in Europe, recorded with a Flipper Zero on
+The measurements come from two MS400 leak sensors and one MSH300HK hub (hardware 4.0.0, firmware 4.5.53 after
+the upgrade) in Europe, recorded with a Flipper Zero on
 31 December 2026: more than 80 valid frames, before and after a firmware upgrade of the hub. All IDs in this document are
 invented, except those quoted from published sources.
 
@@ -89,8 +90,7 @@ After the sync word. Numbers are big-endian, values in hexadecimal.
 
 Every device has a 32-bit ID.
 
-- **Hub**: probably the last four bytes of its MAC address. [L] The hub received here has an ID beginning with
-  `E9`, and in published data five of six `hubId` values begin with `E9` and one with `AE`. Two known Meross MAC
+- **Hub**: the last four bytes of its MAC address. [C] for the hub received here, [L] for others: in published data five of six `hubId` values begin with `E9` and one with `AE`. Two known Meross MAC
   prefixes are `48:E1:E9` and `C4:E7:AE`. [P] The same `hubId` is reported by the hub API as a decimal number. [L]
 - **Sensor**: probably the last 8 digits of the 12-digit sub-device ID in the hub API. [L] Both MS400 here have radio IDs
   beginning with `1020`, and a published MS400 has the sub-device ID `1500 10206190`. [P]
@@ -154,7 +154,9 @@ fit a constant. Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected poly
 
 So 434.75 MHz may be the working channel of this hub, and 434.25 MHz a fallback that sensors use after they lost
 the hub, for example during its upgrade. Pairing again brought both sensors back, and all of their five
-reports since then were acknowledged at once.
+reports since then were acknowledged at once. A power cut alone does not seem to cause this: the owner
+reports that the sensors kept working after earlier ones, though no recording was made then. So the upgrade itself may have
+changed something, or sensors normally find their way back by themselves. [G]
 
 ## 7. Application layer
 
@@ -186,7 +188,7 @@ MS400 was received.
 
 | Model | Function | Type code | Evidence for 433/434 MHz | Use of the protocol |
 | --- | --- | --- | --- | --- |
-| MSH300, MSH300HK | hub | - | product data | receives, acknowledges [G] |
+| MSH300, **MSH300HK** | hub | - | product data; MSH300HK **received** | receives, acknowledges, answers pairing [C] |
 | MSH400, MSH400HK, MSH420HK, MSH430MA, MSH450, MSH450MA | hub | - | FCC (MSH24): 434 MHz | receives, acknowledges [L] |
 | MSH450P | hub, also Bluetooth | - | product data | as above [G] |
 | **MS400**, MS400H | leak | `1500` | FCC: 434 MHz; **received** | report on change [C], heartbeat [C] |
@@ -248,14 +250,13 @@ a recording of a suspected device would settle it.
 | Payload byte 0 | frames with a fresh and a weak battery, and near and far from the hub |
 | Payload bytes 2-6: type, version, battery? | frames of other models and more MS400s |
 | Is the payload scrambled, and how? | a frame whose values are known, best a temperature |
-| Is the hub ID the end of the MAC address? | compare with the MAC address in the Meross app |
 | Is the sensor ID the end of the sub-device ID? | the sub-device ID from the hub API |
 | Channel numbers 1, 2, 7 in MHz; who chooses the channel? | `workChl` of a hub whose radio was recorded |
-| Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels while a hub is off, restarts or is upgraded |
+| Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels during a power cut of the hub, and during an upgrade |
 | Pairing: how does a sensor learn the channel, and is any key used? | pairing with a hub that has another `workChl` |
 | Meaning of `33`, `0F` and the six zeros | frames of other models, or with a repeater, if one exists |
 | Two-way devices: how does a sleeping valve get a command? | recording a valve or sprinkler timer |
-| Do MSH300 and MSH400/450 behave the same? | recordings with both |
+| Do MSH400 and MSH450 behave like the MSH300HK? | recordings with them |
 | Firmware updates of sensors | recording during one |
 | Do other models or brands use this frame? | any recording |
 
