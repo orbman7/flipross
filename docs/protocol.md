@@ -28,7 +28,7 @@ Contents: [1 Overview](#1-overview) · [2 Radio](#2-radio-layer) · [3 Frame](#3
 
 ## 1. Overview
 
-- A sensor sends a short **report** when its state changes, and about every 5 minutes as a heartbeat [L]. The hub answers with an **acknowledgement**. [C]
+- A sensor sends a short **report** when its state changes, and about every 5 minutes as a heartbeat [C]. The hub answers with an **acknowledgement**. [C]
 - The hub was never heard polling a sensor. [C] for the recorded time, about 30 minutes
 - Header, addresses and checksum are readable. The payload looks lightly scrambled, but it does not change
   from message to message, so it is not encrypted with a counter or a random number. [L]
@@ -55,10 +55,10 @@ At 10 kbit/s, a receiver gains bits in the long run of zeros in the header, and 
 | MHz | Filed for | Heard here |
 | --- | --- | --- |
 | 433.75 | SSR01 | nothing, in 15 minutes |
-| 434.00 | all | broadcasts of a sensor, probably while pairing [C] |
-| 434.25 | MS200, MST100, SSR01 | reports, after the hub upgrade [C] |
+| 434.00 | all | pairing: broadcasts of the sensor and answer of the hub [C] |
+| 434.25 | MS200, MST100, SSR01 | reports, after the hub upgrade until pairing again [C] |
 | 434.50 | MS200, MST100, SSR01 | nothing |
-| 434.75 | MS200, MST100, SSR01 | acknowledgements [C]; reports before the hub upgrade [C] |
+| 434.75 | MS200, MST100, SSR01 | acknowledgements [C]; reports before the hub upgrade, and after pairing again [C] |
 
 The hub API has the fields `workChl`, `curChl` and `nvdmChl`; published values are 1, 2 and 7. [P] So the
 channel probably depends on the hub and can change. [L] How these numbers map to MHz is unknown.
@@ -103,7 +103,8 @@ Every device has a 32-bit ID.
 | --- | --- | --- | --- |
 | `64` report | sensor to hub | 7 bytes (MS400) | [C] |
 | `65` acknowledgement | hub to sensor | 1 byte, always `CD` | [C] |
-| `66` broadcast | sensor to everyone | 3 bytes, always `CD D7 7D` | [C], one sensor |
+| `66` broadcast | sensor to everyone | 3 bytes, `CD D7 7D` or `CD D7 7E`; the last one is byte 5 of the reports of the same sensor | [C], two sensors |
+| `67` pairing answer | hub to sensor | 1 byte, `CC` | [C], two sensors |
 
 The names are ours, from direction and timing.
 
@@ -111,16 +112,16 @@ The names are ours, from direction and timing.
 
 | Payload byte | Seen | Meaning | |
 | --- | --- | --- | --- |
-| 0 | `D0`-`D7` on one sensor, `EC`-`EF` on the other | unknown. Same in all repeats of a change, but `D3`, `D1`, `D1` in heartbeats, see [section 6](#6-timing-and-exchange) | [G] |
+| 0 | `D0`-`D7` on one sensor, mostly `EC`-`EF` on the other | unknown. Same in all repeats of a change, but usually 2 higher in the first report of a heartbeat, see [section 6](#6-timing-and-exchange) | [G] |
 | 1 | `D4`, `D5` | **`D4` = wet, `D5` = dry** | [C] |
 | 2-4 | `79 82 AD` | same on both sensors; perhaps contains the type | [G] |
-| 5 | `7D`, `7E` | constant for each sensor | [C], meaning unknown |
+| 5 | `7D`, `7E` | constant for each sensor, also in its broadcasts | [C], meaning unknown |
 | 6 | `AE` | same on both sensors | [C], meaning unknown |
 
 ### Is the payload scrambled?
 
 `CD` for a plain acknowledgement and `D4`/`D5` for a flag suggest a fixed XOR mask. [G] With `CD D5` as the mask, the
-acknowledgement would be 0, dry 0 and wet 1. This is not proven: one mask byte per position can always be chosen to
+acknowledgement would be 0, the pairing answer 1, dry 0 and wet 1. This is not proven: one mask byte per position can always be chosen to
 fit a constant. Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected polynomials) gave no convincing match.
 
 ## 6. Timing and exchange
@@ -129,15 +130,31 @@ fit a constant. Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected poly
 - **Acknowledgement**: starts about 20 ms after the report ended (hub before the upgrade), or 35-50 ms (after). [C]
 - **Repeats**: after the hub upgrade, each change was sent up to three times, 0.6-1 s apart, even if the first one was
   acknowledged. [C] Before the upgrade only 434.75 MHz was recorded, so repeats elsewhere would have been missed.
-- **Broadcast**: every 3.127 s for about 80 s on 434.00 MHz, while the LED of the sensor flashed rapidly. [C] That is
-  probably pairing mode [L], which is started by bridging the probes three times within 5 s. [P]
-- **Heartbeat**: one MS400 repeated its state (dry) without any change after about 5 minutes: two groups of three
-  reports, 306 s apart, on 434.25 MHz. [C] for these two, [L] as a rule: `lastActiveTime` of published MS400s
-  advanced by 304 s, or about 4 × 304 s. [P] The other MS400 was not heard in the same 10 minutes, and an
-  earlier 10-minute recording had no heartbeat at all. The reason is unknown.
-- In both heartbeats, payload byte 0 was `D3` in the first report and `D1` in the two repeats. A third group with the
-  same pattern, in an earlier recording, was acknowledged by the hub. Repeats of a real change never differed in
+- **Broadcast**: every 3.1 s for more than a minute on 434.00 MHz, while the LED of the sensor flashes rapidly, which is pairing
+  mode. [C] It starts when the probes are bridged three times within 5 s. [P] Without a hub in pairing mode, one
+  sensor left it after about 80 s and kept its hub. [C]
+- **Pairing**: with the hub in pairing mode, it answers a broadcast on 434.00 MHz with type `67`, addressed to the sensor, within
+  0.1 s. [C], two sensors. About 6 s later, one sensor sent its state on 434.75 MHz, and the hub acknowledged it. [C] Nothing
+  else was heard on the five channels in between. So the ID of the hub in this answer may be all that a sensor
+  needs. [L] How it learns the channel is unknown.
+- **Heartbeat**: a sensor repeats its state without a change, in groups of up to three reports. Both MS400 did so about
+  every 306 s, for as long as they were recorded (15 minutes). [C] `lastActiveTime` of published MS400s
+  advanced by 304 s, or about 4 × 304 s. [P] Some expected groups were not heard, for unknown reasons.
+- In heartbeats, payload byte 0 of the first report was usually 2 higher than in the repeats: `D3 D1 D1`, `D2 D0 D0`,
+  `EF ED ED`. One such group was acknowledged by the hub. Repeats of a real change never differed in
   this byte. So it may tell a heartbeat from a change. [G]
+
+**Two ways of working.** [C] for what was seen, [G] for the explanation:
+
+| | Reports on 434.75 MHz | Reports on 434.25 MHz |
+| --- | --- | --- |
+| When | before the hub upgrade; both sensors again after pairing | both sensors after the hub upgrade |
+| Reports per change | one | up to three |
+| Acknowledged | every change that was recorded | often not; some changes never reached the app |
+
+So 434.75 MHz may be the working channel of this hub, and 434.25 MHz a fallback that sensors use after they lost
+the hub, for example during its upgrade. Pairing again brought both sensors back, and all of their five
+reports since then were acknowledged at once.
 
 ## 7. Application layer
 
@@ -172,7 +189,7 @@ MS400 was received.
 | MSH300, MSH300HK | hub | - | product data | receives, acknowledges [G] |
 | MSH400, MSH400HK, MSH420HK, MSH430MA, MSH450, MSH450MA | hub | - | FCC (MSH24): 434 MHz | receives, acknowledges [L] |
 | MSH450P | hub, also Bluetooth | - | product data | as above [G] |
-| **MS400**, MS400H | leak | `1500` | FCC: 434 MHz; **received** | report on change [C], heartbeat [L] |
+| **MS400**, MS400H | leak | `1500` | FCC: 434 MHz; **received** | report on change [C], heartbeat [C] |
 | MS405, MS405H | leak | `1510` | product data | probably as MS400 [G] |
 | MS200, MS200H, MS200P, MS200PH | door, window | `1600` | FCC: 4 channels | report on change [L] |
 | MS300, MS300H | motion | ? | named in the MS400 report | report on change [G] |
@@ -227,15 +244,15 @@ a recording of a suspected device would settle it.
 
 | Question | What would help |
 | --- | --- |
-| Is the heartbeat regular, and why was it missing for one sensor? | recording for some hours |
+| Are heartbeats really skipped, or missed by the receiver? | recording for some hours on a fixed channel |
 | Payload byte 0 | frames with a fresh and a weak battery, and near and far from the hub |
 | Payload bytes 2-6: type, version, battery? | frames of other models and more MS400s |
 | Is the payload scrambled, and how? | a frame whose values are known, best a temperature |
 | Is the hub ID the end of the MAC address? | compare with the MAC address in the Meross app |
 | Is the sensor ID the end of the sub-device ID? | the sub-device ID from the hub API |
 | Channel numbers 1, 2, 7 in MHz; who chooses the channel? | `workChl` of a hub whose radio was recorded |
-| Why did reports move from 434.75 to 434.25 MHz? | recording all channels during a hub restart or upgrade |
-| Pairing: what does the hub answer, and is a key exchanged? | recording while adding a sensor |
+| Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels while a hub is off, restarts or is upgraded |
+| Pairing: how does a sensor learn the channel, and is any key used? | pairing with a hub that has another `workChl` |
 | Meaning of `33`, `0F` and the six zeros | frames of other models, or with a repeater, if one exists |
 | Two-way devices: how does a sleeping valve get a command? | recording a valve or sprinkler timer |
 | Do MSH300 and MSH400/450 behave the same? | recordings with both |
@@ -271,4 +288,5 @@ wet        19 33 e9 00 00 01 10 20 00 01 00 00 00 00 00 00 19 64 0f d6 d4 79 82 
 dry        19 33 e9 00 00 01 10 20 00 01 00 00 00 00 00 00 19 64 0f d6 d5 79 82 ad 7d ae 38
 ack        13 33 10 20 00 01 e9 00 00 01 00 00 00 00 00 00 13 65 0f cd 2d
 broadcast  15 33 ff ff ff ff 10 20 00 01 00 00 00 00 00 00 15 66 0f cd d7 7d 93
+paired     13 33 10 20 00 01 e9 00 00 01 00 00 00 00 00 00 13 67 0f cc fc
 ```

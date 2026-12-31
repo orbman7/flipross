@@ -242,6 +242,7 @@ static const char* event_name(const MerossMsg* m) {
     if(kind == MerossKindLeak && state >= 0) return state ? "WET" : "DRY";
     if(kind == MerossKindLeak || kind == MerossKindSensor) return "REPORT?";
     if(m->type == MerossTypeAck) return "ACK";
+    if(m->type == MerossTypePaired) return "PAIRED";
     return m->type == MerossTypeBroadcast ? "BROADCAST" : "UNKNOWN";
 }
 
@@ -345,7 +346,7 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
     float floor[CH_COUNT], peak = -200;
     for(size_t i = 0; i < CH_COUNT; i++)
         floor[i] = -90;
-    size_t ch = 0;
+    size_t ch = 0, reply_ch = CH_ACK;
     bool locked = false, decoded = false, to_ack = false;
     uint32_t loops = 0, last_strong = 0, lock_start = 0, last_ui = 0;
     uint32_t hold_until = 0, last_alive = furi_get_tick();
@@ -355,7 +356,7 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
         bool hopping = !locked && now >= hold_until;
         if(hopping || to_ack) {
             if(to_ack) { // wait on the reply channel; repeats of the report come 600+ ms later
-                ch = CH_ACK;
+                ch = reply_ch;
                 hold_until = now + 150;
                 hopping = to_ack = locked = false;
             } else {
@@ -393,7 +394,9 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
                     handle_msg(a, msg, channels[ch], (int)(peak > -200 ? peak : rssi));
                     decoded = true;
                     last_ui = 0;
-                    to_ack = msg->type == MerossTypeReport;
+                    to_ack = msg->type == MerossTypeReport || msg->type == MerossTypeBroadcast;
+                    // Pairing is answered on the channel of the broadcast
+                    reply_ch = msg->type == MerossTypeReport ? CH_ACK : ch;
                 }
             }
         }

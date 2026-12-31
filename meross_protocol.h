@@ -10,6 +10,7 @@ typedef enum {
     MerossTypeReport = 0x64,
     MerossTypeAck = 0x65,
     MerossTypeBroadcast = 0x66,
+    MerossTypePaired = 0x67, // hub answers the broadcast of a sensor in pairing mode
 } MerossType;
 
 typedef struct {
@@ -102,7 +103,7 @@ typedef enum {
 } MerossKind;
 
 static inline MerossKind meross_kind(const MerossMsg* m) {
-    if(m->type == MerossTypeAck) return MerossKindHub;
+    if(m->type == MerossTypeAck || m->type == MerossTypePaired) return MerossKindHub;
     if(m->type != MerossTypeReport) return MerossKindUnknown;
     const uint8_t* p = m->payload;
     bool ms400 = m->payload_len == 7 && p[2] == 0x79 && p[3] == 0x82 && p[4] == 0xAD;
