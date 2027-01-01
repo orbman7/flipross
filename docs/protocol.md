@@ -112,7 +112,7 @@ The names are ours, from direction and timing.
 
 | Payload byte | Seen | Meaning | |
 | --- | --- | --- | --- |
-| 0 | `D0`-`D6`, `EC`-`EF`; `ED` on both sensors at different times | with the mask `CD` a number that changes slowly, 27-35 so far; probably the battery, see [below](#byte-0-the-battery) | [L] |
+| 0 | `D0`-`D6`, `EC`-`EF`; `ED` on both sensors at different times | with the mask `CD` a number that changes slowly, 27-36 so far; probably the battery, see [below](#byte-0-the-battery) | [L] |
 | 1 | `D4`, `D5` | **`D4` = wet, `D5` = dry** | [C] |
 | 2-4 | `79 82 AD` | same on both sensors; perhaps contains the type | [G] |
 | 5 | `7D`, `7E` | constant for each sensor, also in its broadcasts | [C], meaning unknown |
@@ -132,11 +132,12 @@ Byte 0 XOR `CD`, here called the level, is probably a battery reading. [L]
 | Sensor | Level in heartbeats, over 24 hours | Battery in the Meross app |
 | --- | --- | --- |
 | A | 30, 31, then 32 | 65 % |
-| B | 34, then 35 | 85 % |
+| B | 34, 35, then 36 | 85 % |
 
 - The sensor with the higher percentage has the higher level.
 - The level drops by about 2 when a sensor repeats a message at once, and is back at the next heartbeat. It was lowest, 27, while a
-  sensor sent a lot without an answer. It rose slowly over a quiet night. A battery voltage behaves like this under load and at rest.
+  sensor sent a lot without an answer. After 115 s of being wet it fell from 36 to 33; the beeper
+  and the LED run for the first 30 to 60 s of that, as the owner observed. It rose slowly over a quiet night. A battery voltage behaves like this under load and at rest.
 - Unit and conversion to percent are unknown. The app may show an older value than the one received. Two sensors are not enough to
   exclude something else, such as a temperature.
 
@@ -159,6 +160,10 @@ Byte 0 XOR `CD`, here called the level, is probably a battery reading. [L]
   of about 40 minutes all 29 were received and acknowledged, and both sensors kept their rhythm over the hour in between. [C]
   Gaps in other recordings came with a weaker signal, so the receiver most likely missed those messages. [L] On
   434.75 MHz, where the hub answered at once, each heartbeat was a single report. [C]
+- **After a change** the next heartbeat comes after either about 304 s or half of that, about 152 s. [C] This explains all cases: the
+  sensor wakes every 152 s and sends a heartbeat at every second wake. A change is sent at once and restarts the 152 s, but the count
+  of wakes goes on. So if it had woken once since the last heartbeat, the next one comes 152 s after the change. [L]
+- **While wet** a sensor sent nothing more: a test of 115 s had one report at the start and one at the end. [C]
 - When a heartbeat was repeated, the [level](#byte-0-the-battery) in the first report was usually 2 higher than in the repeats. An
   earlier version of this document took this for a heartbeat flag; later heartbeats disproved that. [C]
 - **From the hub to the app**: the history of the Meross app shows a change 1 or 2 seconds after the report on the radio. [C]
@@ -269,6 +274,7 @@ a recording of a suspected device would settle it.
 | --- | --- |
 | Payload byte 0: is it the battery, in which unit? | the percentage in the app and the level at the same time, best with a new battery |
 | Payload bytes 2-6: type, version? | frames of other models and more MS400s |
+| Does a wet sensor send heartbeats? | a sensor that stays wet for more than 5 minutes |
 | Is the payload scrambled, and how? | a frame whose values are known, best a temperature |
 | Channel numbers 1, 2, 7 in MHz; who chooses the channel? | `workChl` of a hub whose radio was recorded |
 | Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels during a power cut of the hub, and during an upgrade |
