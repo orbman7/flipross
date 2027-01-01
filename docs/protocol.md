@@ -112,7 +112,7 @@ The names are ours, from direction and timing.
 
 | Payload byte | Seen | Meaning | |
 | --- | --- | --- | --- |
-| 0 | `D0`-`D6`, `EC`-`EF`; `ED` on both sensors at different times | with the mask `CD` a number that changes slowly, 27-36 so far; probably the battery, see [below](#byte-0-the-battery) | [L] |
+| 0 | `D0`-`D3`, `D6`, `E9`, `EC`-`EF`; `ED` on both sensors at different times | with the mask `CD` a number that changes slowly, 27-36 so far; probably the battery, see [below](#byte-0-the-battery) | [L] |
 | 1 | `D4`, `D5` | **`D4` = wet, `D5` = dry** | [C] |
 | 2-4 | `79 82 AD` | same on both sensors; perhaps contains the type | [G] |
 | 5 | `7D`, `7E` | constant for each sensor, also in its broadcasts | [C], meaning unknown |
