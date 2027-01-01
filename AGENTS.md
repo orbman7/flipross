@@ -10,7 +10,8 @@ say. If a decision here changes, update it in the same commit.
   can receive (300-348, 387-464 and 779-928 MHz). All known ones use 434 MHz. If one uses another
   frequency or modulation with the same or a similar protocol, it belongs in the app too. Only the
   leak sensor MS400 and the hub MSH300HK were received so far. No Wi-Fi, Bluetooth or Thread.
-- Receive only, never transmit.
+- Receive only, never transmit. Sending is an idea for later, see [TODO.md](TODO.md): do not build it
+  before the user asks for it.
 - Keep it simple: which devices are active, what they are, what they send, and a record of everything
   unknown. Small, readable code that uses little memory. Reuse what is there.
 - Minimal screens (128x64): few words, the same look everywhere.
