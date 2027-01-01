@@ -303,6 +303,7 @@ a recording of a suspected device would settle it.
 | Channel numbers 1, 2, 7 in MHz; who chooses the channel? | `workChl` of a hub whose radio was recorded |
 | Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels during an upgrade of the hub |
 | Pairing: how does a sensor learn the channel, and is any key used? | pairing with a hub that has another `workChl` |
+| Does a sensor that was never paired send reports, on which channel and to which ID? Only paired sensors were recorded. | a new sensor, made wet and dry before its first pairing |
 | Meaning of `33`, the six zeros and the other bits of byte 18 | frames of other models, or with a repeater, if one exists |
 | Two-way devices: does a sleeping valve get its commands in the acknowledgement, like the buzzer setting? | recording a valve or sprinkler timer |
 | Do MSH400 and MSH450 behave like the MSH300HK? | recordings with them |

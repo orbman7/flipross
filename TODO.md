@@ -53,7 +53,8 @@ Receiving needs no virtual hub: a sensor goes on sending when its hub is off, th
 
 - acknowledgements, so that the sensor does not repeat each report, which should save its battery [L]
 - the buzzer setting, which is sent in the acknowledgement [C]
-- pairing of a sensor that has no hub. Whether such a sensor sends reports at all is unknown.
+- pairing of a sensor that has no hub. Whether a sensor that was never paired sends wet and dry at all
+  was not tested. If it does, Flipross may already receive it without any pairing.
 
 Known: the acknowledgement, and the pairing answer, whose header was recorded only once. No cloud is involved,
 so this may be easier than the virtual sensor. [G]
