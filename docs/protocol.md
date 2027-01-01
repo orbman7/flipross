@@ -17,7 +17,7 @@ Each statement has a mark for how sure it is:
 
 The measurements come from two MS400 leak sensors and one MSH300HK hub (hardware 4.0.0, firmware 4.5.53 after
 the upgrade) in Europe, recorded with a Flipper Zero on
-31 December 2026: more than 80 valid frames, before and after a firmware upgrade of the hub. All IDs in this document are
+31 December 2026 and 1 January 2027: more than 400 valid frames, before and after a firmware upgrade of the hub. All IDs in this document are
 invented, except those quoted from published sources.
 
 Contents: [1 Overview](#1-overview) · [2 Radio](#2-radio-layer) · [3 Frame](#3-frame) ·
@@ -82,9 +82,25 @@ After the sync word. Numbers are big-endian, values in hexadecimal.
 | 10 | 6 | always zero; perhaps for repeaters | [C] / [G] |
 | 16 | 1 | L again | [C] |
 | 17 | 1 | message type | [C] |
-| 18 | 1 | always `0F` | [C], meaning unknown |
+| 18 | 1 | flags, `0F` in most frames, see [below](#byte-18-settings-from-the-hub) | [C] for bit 0 in acknowledgements |
 | 19 | L - 18 | payload | [C] |
 | L + 1 | 1 | CRC-8, polynomial `07`, initial value `00`, not reflected, over all bytes before it | [C] |
+
+### Byte 18: settings from the hub
+
+| Frame | Byte 18 |
+| --- | --- |
+| report, broadcast | always `0F` [C] |
+| acknowledgement | `0F` = the buzzer of the sensor is on, **`0E` = off** [C], two sensors |
+| pairing answer | `0D` in the only one whose header was recorded, meaning unknown |
+
+So bit 0 is the buzzer setting ("Sound alarm" in the Meross app), and the other bits may be further settings. [G] The hub does
+not send a command: the setting is in every acknowledgement, as a state. [C] As a sensor seems to listen only after its own
+report, a new setting reaches it at the next report, after up to 5 minutes. The sensor confirms it in
+[byte 6](#report-of-the-ms400) of the report after that. [C]
+
+Other changes in the app had no effect on any byte: name, room, location, time zone, and the notifications for wet, dry
+and low battery. [C]
 
 ## 4. Addresses
 
@@ -102,7 +118,7 @@ Every device has a 32-bit ID.
 | Type | Direction | Payload | |
 | --- | --- | --- | --- |
 | `64` report | sensor to hub | 7 bytes (MS400) | [C] |
-| `65` acknowledgement | hub to sensor | 1 byte, always `CD` | [C] |
+| `65` acknowledgement | hub to sensor | 1 byte, always `CD`; settings are in [byte 18](#byte-18-settings-from-the-hub) of the frame | [C] |
 | `66` broadcast | sensor to everyone | 3 bytes, `CD D7 7D` or `CD D7 7E`; the last one is byte 5 of the reports of the same sensor | [C], two sensors |
 | `67` pairing answer | hub to sensor | 1 byte, `CC` | [C], two sensors |
 
@@ -116,13 +132,15 @@ The names are ours, from direction and timing.
 | 1 | `D4`, `D5` | **`D4` = wet, `D5` = dry** | [C] |
 | 2-4 | `79 82 AD` | same on both sensors; perhaps contains the type | [G] |
 | 5 | `7D`, `7E` | constant for each sensor, also in its broadcasts | [C], meaning unknown |
-| 6 | `AE` | same on both sensors | [C], meaning unknown |
+| 6 | `AE`, `AF` | **`AE` = buzzer on, `AF` = off**, other bits unknown | [C], two sensors |
 
 ### Is the payload scrambled?
 
 The first byte of every payload seems to be XORed with `CD`. [L] An acknowledgement is then 0, a pairing answer 1, and byte 0
 of the reports turns from values that jump (`D3`, `D2`, `ED`) into a smooth series (30, 31, 32). For the other bytes the mask is
 unknown. With `D5` for byte 1, dry would be 0 and wet 1, but one mask byte per position can always be chosen to fit a constant.
+For byte 6, the mask
+`A1` would turn `AE` and `AF` into `0F` and `0E`, the values of byte 18 in the acknowledgement. [G]
 Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected polynomials) gave no convincing match.
 
 ### Byte 0: the battery
@@ -136,7 +154,7 @@ Byte 0 XOR `CD`, here called the level, is probably a battery reading. [L]
 
 - The sensor with the higher percentage has the higher level.
 - The level drops by about 2 when a sensor repeats a message at once, and is back at the next heartbeat. It was lowest, 27, while a
-  sensor sent a lot without an answer. After 115 s of being wet it fell from 36 to 33; the beeper
+  sensor sent a lot without an answer. During an outage of the hub it went from 34 to 32, and from 32 to 29, within each group of repeats. After 115 s of being wet it fell from 36 to 33; the beeper
   and the LED run for the first 30 to 60 s of that, as the owner observed. It rose slowly over a quiet night. A battery voltage behaves like this under load and at rest.
 - Unit and conversion to percent are unknown. The app may show an older value than the one received. Two sensors are not enough to
   exclude something else, such as a temperature.
@@ -145,6 +163,9 @@ Byte 0 XOR `CD`, here called the level, is probably a battery reading. [L]
 
 - **Airtime**: about 39 ms for a report, 27 ms for an acknowledgement. [C]
 - **Acknowledgement**: starts about 20 ms after the report ended (hub before the upgrade), or 35-50 ms (after). [C]
+- **Without an answer**: with the hub unplugged for 25 minutes, both sensors sent each report three times, about 1 s apart, and
+  then nothing until the next heartbeat. They stayed on 434.75 MHz. The first heartbeat after the hub was back was
+  acknowledged at once. [C]
 - **Repeats**: after the hub upgrade, each change was sent up to three times, 0.6-1 s apart, even if the first one was
   acknowledged. [C] Before the upgrade only 434.75 MHz was recorded, so repeats elsewhere would have been missed.
 - **Broadcast**: every 3.1 s for more than a minute on 434.00 MHz, while the LED of the sensor flashes rapidly, which is pairing
@@ -162,8 +183,12 @@ Byte 0 XOR `CD`, here called the level, is probably a battery reading. [L]
   434.75 MHz, where the hub answered at once, each heartbeat was a single report. [C]
 - **After a change** the next heartbeat comes after either about 304 s or half of that, about 152 s. [C] This explains all cases: the
   sensor wakes every 152 s and sends a heartbeat at every second wake. A change is sent at once and restarts the 152 s, but the count
-  of wakes goes on. So if it had woken once since the last heartbeat, the next one comes 152 s after the change. [L]
-- **While wet** a sensor sent nothing more: a test of 115 s had one report at the start and one at the end. [C]
+  of wakes goes on. So if it had woken once since the last heartbeat, the next one comes 152 s after the change. [L] There is one
+  exception: after 26 minutes of being wet, a sensor became dry 122 s after a heartbeat, and the next one came after 153 s instead of 304 s.
+- **While wet** a sensor goes on with its heartbeats, which then say wet. [C] The first came 213 s after the change,
+  perhaps because the 152 s started only after about 60 s of beeping [G], the others every 302 to 306 s. So an alarm is not lost when
+  the hub is off: in the test it reached the app with the first heartbeat after the hub was back, 19 minutes late. A sensor that
+  has become dry by then would report only that. [L]
 - When a heartbeat was repeated, the [level](#byte-0-the-battery) in the first report was usually 2 higher than in the repeats. An
   earlier version of this document took this for a heartbeat flag; later heartbeats disproved that. [C]
 - **From the hub to the app**: the history of the Meross app shows a change 1 or 2 seconds after the report on the radio. [C]
@@ -179,9 +204,8 @@ Byte 0 XOR `CD`, here called the level, is probably a battery reading. [L]
 | Acknowledged | every change that was recorded | often not; some changes never reached the app |
 
 So 434.75 MHz may be the working channel of this hub, and 434.25 MHz a fallback that sensors use after they lost
-the hub, for example during its upgrade. Pairing again brought both sensors back, and all of their five
-reports since then were acknowledged at once. A power cut alone does not seem to cause this: the owner
-reports that the sensors kept working after earlier ones, though no recording was made then. So the upgrade itself may have
+the hub, for example during its upgrade. An outage of 25 minutes did not cause it. [C] Pairing again brought both sensors back, and all of their five
+reports since then were acknowledged at once. So the upgrade itself may have
 changed something, or sensors normally find their way back by themselves. [G]
 
 ## 7. Application layer
@@ -205,6 +229,7 @@ some form, so it is a guide to what the unknown bytes may contain. How the two a
 | `latestWaterLeak` | payload byte 1 [C] |
 | times | not in the frame; probably added by the hub [L] |
 | battery | probably payload byte 0, see [section 5](#byte-0-the-battery) [L] |
+| buzzer setting | byte 18 of the acknowledgement, payload byte 6 of the report [C] |
 | `hubId`, `id` | see [section 4](#4-addresses) |
 
 ## 8. Devices
@@ -274,13 +299,12 @@ a recording of a suspected device would settle it.
 | --- | --- |
 | Payload byte 0: is it the battery, in which unit? | the percentage in the app and the level at the same time, best with a new battery |
 | Payload bytes 2-6: type, version? | frames of other models and more MS400s |
-| Does a wet sensor send heartbeats? | a sensor that stays wet for more than 5 minutes |
 | Is the payload scrambled, and how? | a frame whose values are known, best a temperature |
 | Channel numbers 1, 2, 7 in MHz; who chooses the channel? | `workChl` of a hub whose radio was recorded |
-| Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels during a power cut of the hub, and during an upgrade |
+| Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels during an upgrade of the hub |
 | Pairing: how does a sensor learn the channel, and is any key used? | pairing with a hub that has another `workChl` |
-| Meaning of `33`, `0F` and the six zeros | frames of other models, or with a repeater, if one exists |
-| Two-way devices: how does a sleeping valve get a command? | recording a valve or sprinkler timer |
+| Meaning of `33`, the six zeros and the other bits of byte 18 | frames of other models, or with a repeater, if one exists |
+| Two-way devices: does a sleeping valve get its commands in the acknowledgement, like the buzzer setting? | recording a valve or sprinkler timer |
 | Do MSH400 and MSH450 behave like the MSH300HK? | recordings with them |
 | Firmware updates of sensors | recording during one |
 | Do other models or brands use this frame? | any recording |
@@ -314,5 +338,6 @@ wet        19 33 e9 00 00 01 10 20 00 01 00 00 00 00 00 00 19 64 0f d6 d4 79 82 
 dry        19 33 e9 00 00 01 10 20 00 01 00 00 00 00 00 00 19 64 0f d6 d5 79 82 ad 7d ae 38
 ack        13 33 10 20 00 01 e9 00 00 01 00 00 00 00 00 00 13 65 0f cd 2d
 broadcast  15 33 ff ff ff ff 10 20 00 01 00 00 00 00 00 00 15 66 0f cd d7 7d 93
-paired     13 33 10 20 00 01 e9 00 00 01 00 00 00 00 00 00 13 67 0f cc fc
+ack, off   13 33 10 20 00 01 e9 00 00 01 00 00 00 00 00 00 13 65 0e cd 38   (buzzer off)
+paired     13 33 10 20 00 01 e9 00 00 01 00 00 00 00 00 00 13 67 0d cc d6
 ```
