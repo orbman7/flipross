@@ -66,7 +66,8 @@ and unknown signals (`unk`). The list starts empty each time the app is opened.
 
 In `apps_data/flipross/` on the SD card:
 
-- `messages.csv`: every valid message with time, frequency, signal, IDs, type and raw payload.
+- `messages.csv`: every valid message with time, frequency, signal, IDs, type and raw payload. `DAMAGED` marks a Meross
+  message with bit errors, usually from a device almost out of reach, with the raw bytes of the whole frame.
 - `unknown.bin`: signals with the bit rate of Meross that could not be decoded, up to 4 MB. The format is described in
   [flipross.c](flipross.c).
 

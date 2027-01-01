@@ -1,4 +1,4 @@
-// Meross 434 MHz sensor protocol decoder. Plain C, no Flipper dependencies (see ../PROTOCOL.md).
+// Meross 434 MHz sensor protocol decoder. Plain C, no Flipper dependencies (see docs/protocol.md).
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,7 +25,7 @@ typedef struct {
     bool in_frame;
     uint8_t buf[MEROSS_MAX_FRAME];
     uint16_t bits;
-    uint32_t crc_errors;
+    uint32_t damaged; // frames with bit errors; buf holds the last one until the next sync
 } MerossDecoder;
 
 static inline void meross_decoder_reset(MerossDecoder* d) {
@@ -70,15 +70,16 @@ static inline bool meross_push_bit(MerossDecoder* d, bool bit, MerossMsg* out) {
         return false;
     }
     if(n < total) return false;
-    bool ok = meross_crc8(d->buf, total) == 0 && d->buf[1] == 0x33;
+    bool header = d->buf[1] == 0x33;
+    bool ok = header && meross_crc8(d->buf, total) == 0;
     if(ok) {
         out->dst = meross_be32(d->buf + 2);
         out->src = meross_be32(d->buf + 6);
         out->type = d->buf[17];
         out->payload_len = (uint8_t)(total - 20);
         memcpy(out->payload, d->buf + 19, out->payload_len);
-    } else {
-        d->crc_errors++;
+    } else if(header) {
+        d->damaged++;
     }
     meross_decoder_reset(d);
     return ok;

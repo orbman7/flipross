@@ -92,8 +92,8 @@ Every device has a 32-bit ID.
 
 - **Hub**: the last four bytes of its MAC address. [C] for the hub received here, [L] for others: in published data five of six `hubId` values begin with `E9` and one with `AE`. Two known Meross MAC
   prefixes are `48:E1:E9` and `C4:E7:AE`. [P] The same `hubId` is reported by the hub API as a decimal number. [L]
-- **Sensor**: probably the last 8 digits of the 12-digit sub-device ID in the hub API. [L] Both MS400 here have radio IDs
-  beginning with `1020`, and a published MS400 has the sub-device ID `1500 10206190`. [P]
+- **Sensor**: the last 8 digits of its 12-digit sub-device ID. [C] The Meross app puts the sub-device ID in the name of an
+  exported history file: `1500` followed by the radio ID, for both MS400 here. A published MS400 has `1500 10206190`. [P]
 - The first four digits of the sub-device ID give the model, see [section 8](#8-devices). They are **not** in the radio
   ID, so the model cannot be read from the header.
 
@@ -112,7 +112,7 @@ The names are ours, from direction and timing.
 
 | Payload byte | Seen | Meaning | |
 | --- | --- | --- | --- |
-| 0 | `D0`-`D7` on one sensor, mostly `EC`-`EF` on the other | unknown. Same in all repeats of a change, but bit 1 usually set in the first report of a heartbeat, see [section 6](#6-timing-and-exchange) | [G] |
+| 0 | `D0`-`D6`, `EC`-`EF`; `ED` on both sensors at different times | with the mask `CD` a number that changes slowly, 27-35 so far; probably the battery, see [below](#byte-0-the-battery) | [L] |
 | 1 | `D4`, `D5` | **`D4` = wet, `D5` = dry** | [C] |
 | 2-4 | `79 82 AD` | same on both sensors; perhaps contains the type | [G] |
 | 5 | `7D`, `7E` | constant for each sensor, also in its broadcasts | [C], meaning unknown |
@@ -120,9 +120,25 @@ The names are ours, from direction and timing.
 
 ### Is the payload scrambled?
 
-`CD` for a plain acknowledgement and `D4`/`D5` for a flag suggest a fixed XOR mask. [G] With `CD D5` as the mask, the
-acknowledgement would be 0, the pairing answer 1, dry 0 and wet 1. This is not proven: one mask byte per position can always be chosen to
-fit a constant. Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected polynomials) gave no convincing match.
+The first byte of every payload seems to be XORed with `CD`. [L] An acknowledgement is then 0, a pairing answer 1, and byte 0
+of the reports turns from values that jump (`D3`, `D2`, `ED`) into a smooth series (30, 31, 32). For the other bytes the mask is
+unknown. With `D5` for byte 1, dry would be 0 and wet 1, but one mask byte per position can always be chosen to fit a constant.
+Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected polynomials) gave no convincing match.
+
+### Byte 0: the battery
+
+Byte 0 XOR `CD`, here called the level, is probably a battery reading. [L]
+
+| Sensor | Level in heartbeats, over 24 hours | Battery in the Meross app |
+| --- | --- | --- |
+| A | 30, 31, then 32 | 65 % |
+| B | 34, then 35 | 85 % |
+
+- The sensor with the higher percentage has the higher level.
+- The level drops by about 2 when a sensor repeats a message at once, and is back at the next heartbeat. It was lowest, 27, while a
+  sensor sent a lot without an answer. It rose slowly over a quiet night. A battery voltage behaves like this under load and at rest.
+- Unit and conversion to percent are unknown. The app may show an older value than the one received. Two sensors are not enough to
+  exclude something else, such as a temperature.
 
 ## 6. Timing and exchange
 
@@ -143,12 +159,11 @@ fit a constant. Common LFSR sequences of 5 to 9 and 15 to 16 bits (selected poly
   of about 40 minutes all 29 were received and acknowledged, and both sensors kept their rhythm over the hour in between. [C]
   Gaps in other recordings came with a weaker signal, so the receiver most likely missed those messages. [L] On
   434.75 MHz, where the hub answered at once, each heartbeat was a single report. [C]
-- In heartbeats, payload byte 0 of the first report was usually 2 higher than in the repeats: `D3 D1 D1`, `D2 D0 D0`,
-  `EF ED ED`. One such group was acknowledged by the hub. Repeats of a real change never differed in
-  this byte. In other words, bit 1 (`02`) of byte 0 seems to mark the first report of a heartbeat. [L] It was set in 49 of
-  51 reports that came one heartbeat interval after the last message, and clear in 22 of 25 changes and repeats. The five
-  exceptions are not explained, so do not rely on it. The other bits change slowly, for example `D3` all morning and
-  `D2` all evening on one sensor, so they may hold a measured value such as the battery voltage. [G]
+- When a heartbeat was repeated, the [level](#byte-0-the-battery) in the first report was usually 2 higher than in the repeats. An
+  earlier version of this document took this for a heartbeat flag; later heartbeats disproved that. [C]
+- **From the hub to the app**: the history of the Meross app shows a change 1 or 2 seconds after the report on the radio. [C]
+  It lists only changes: no heartbeats, and a report that was sent twice appears once. An alarm that the hub did not acknowledge is
+  missing there, and so is the acknowledged "dry" after it, as for the hub nothing had changed.
 
 **Two ways of working.** [C] for what was seen, [G] for the explanation:
 
@@ -184,7 +199,7 @@ some form, so it is a guide to what the unknown bytes may contain. How the two a
 | --- | --- |
 | `latestWaterLeak` | payload byte 1 [C] |
 | times | not in the frame; probably added by the hub [L] |
-| battery | unknown |
+| battery | probably payload byte 0, see [section 5](#byte-0-the-battery) [L] |
 | `hubId`, `id` | see [section 4](#4-addresses) |
 
 ## 8. Devices
@@ -252,10 +267,9 @@ a recording of a suspected device would settle it.
 
 | Question | What would help |
 | --- | --- |
-| Payload byte 0: does bit 1 mark a heartbeat, and what is in the other bits? | frames with a fresh and a weak battery, and near and far from the hub |
-| Payload bytes 2-6: type, version, battery? | frames of other models and more MS400s |
+| Payload byte 0: is it the battery, in which unit? | the percentage in the app and the level at the same time, best with a new battery |
+| Payload bytes 2-6: type, version? | frames of other models and more MS400s |
 | Is the payload scrambled, and how? | a frame whose values are known, best a temperature |
-| Is the sensor ID the end of the sub-device ID? | the sub-device ID from the hub API |
 | Channel numbers 1, 2, 7 in MHz; who chooses the channel? | `workChl` of a hub whose radio was recorded |
 | Is 434.25 MHz a fallback, and when does a sensor change to it or back? | recording all channels during a power cut of the hub, and during an upgrade |
 | Pairing: how does a sensor learn the channel, and is any key used? | pairing with a hub that has another `workChl` |

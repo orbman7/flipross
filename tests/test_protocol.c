@@ -75,6 +75,11 @@ int main(void) {
     CHECK(send(&d, f, n, 80, 104167, &m) == 1 && meross_kind(&m) == MerossKindSensor);
 
     n = build(f, 0xA0000001, 0x10200001, MerossTypeReport, wet, 7);
+    f[7] ^= 0x10; // a damaged message is rejected, but counted
+    uint32_t damaged = d.damaged;
+    CHECK(send(&d, f, n, 80, 104167, &m) == 0 && d.damaged == damaged + 1 && d.buf[0] + 2u == n);
+    f[7] ^= 0x10;
+    CHECK(send(&d, f, n, 80, 104167, &m) == 1 && d.damaged == damaged + 1);
     for(size_t i = 0; i < n * 8; i++) { // every single-bit error is rejected
         f[i / 8] ^= 0x80 >> (i % 8);
         meross_decoder_reset(&d);

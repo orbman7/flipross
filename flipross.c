@@ -18,16 +18,20 @@
 #define UNKNOWN_MAX  (4 * 1024 * 1024) // stop recording at 4 MB
 #define CHUNK        128
 #define RAW_MAX      1536
+// dB above the noise. Measured: noise alone exceeds 7 dB in less than 0.5 % of the samples.
+#define START_DB     7 // a signal starts
+#define HOLD_DB      4 // it continues, so that a weak message is not cut
 #define RAW_MIN_MS   10 // shorter signals are ignored
 #define MAX_PENDING  8
 #define ROWS         5
 #define ALIVE_MS     (10 * 60 * 1000)
 
 // Channel plan of the FCC filings: SSR01 uses all five, MS200 and MST100 the upper four.
-// A full round must take less than a preamble (~15 ms).
+// Every second hop goes to the channel where the hub answers, as its preamble is short (8 ms).
+// A full round takes about 20 ms, a bit more than the preamble of a sensor (15 ms).
 static const uint32_t channels[] = {434250000, 434500000, 434750000, 434000000, 433750000};
 #define CH_COUNT COUNT_OF(channels)
-#define CH_ACK   2 // where the hub replies
+#define CH_HUB   2 // where the hub answers, until another channel was seen
 
 static uint8_t preset[] = {
     0x02, 0x0D, // IOCFG0: async serial data out
@@ -42,6 +46,7 @@ static uint8_t preset[] = {
 typedef struct {
     uint32_t ts, freq;
     int16_t rssi;
+    bool damaged; // msg.payload holds the whole frame
     MerossMsg msg;
 } Pending;
 
@@ -266,16 +271,19 @@ static const char* event_name(const MerossMsg* m) {
 static void log_message(App* a, Storage* st, const Pending* e) {
     char line[96 + 3 * MEROSS_MAX_FRAME];
     int n = fmt_time(line, sizeof(line), e->ts);
-    n += snprintf(
-        line + n,
-        sizeof(line) - n,
-        ",%s,%lu,%d,%08lx,%08lx,%02x,",
-        event_name(&e->msg),
-        e->freq / 1000,
-        e->rssi,
-        e->msg.src,
-        e->msg.dst,
-        e->msg.type);
+    if(e->damaged)
+        n += snprintf(line + n, sizeof(line) - n, ",DAMAGED,%lu,%d,,,,", e->freq / 1000, e->rssi);
+    else
+        n += snprintf(
+            line + n,
+            sizeof(line) - n,
+            ",%s,%lu,%d,%08lx,%08lx,%02x,",
+            event_name(&e->msg),
+            e->freq / 1000,
+            e->rssi,
+            e->msg.src,
+            e->msg.dst,
+            e->msg.type);
     for(int i = 0; i < e->msg.payload_len; i++)
         n += snprintf(line + n, sizeof(line) - n, i ? " %02x" : "%02x", e->msg.payload[i]);
     snprintf(line + n, sizeof(line) - n, "\n");
@@ -322,7 +330,8 @@ static void save_unknown(App* a, Storage* st, size_t ch, float rssi) {
 
 static void handle_msg(App* a, const MerossMsg* m, uint32_t freq, int rssi) {
     if(a->pending_count < MAX_PENDING)
-        a->pending[a->pending_count++] = (Pending){furi_hal_rtc_get_timestamp(), freq, rssi, *m};
+        a->pending[a->pending_count++] =
+            (Pending){furi_hal_rtc_get_timestamp(), freq, rssi, false, *m};
 
     furi_mutex_acquire(a->mutex, FuriWaitForever);
     a->messages++;
@@ -334,6 +343,14 @@ static void handle_msg(App* a, const MerossMsg* m, uint32_t freq, int rssi) {
     }
 }
 
+static void handle_damaged(App* a, const MerossDecoder* d, uint32_t freq, int rssi) {
+    if(a->pending_count >= MAX_PENDING) return;
+    Pending* e = &a->pending[a->pending_count++];
+    *e = (Pending){furi_hal_rtc_get_timestamp(), freq, rssi, true, {0}};
+    e->msg.payload_len = d->buf[0] + 2;
+    memcpy(e->msg.payload, d->buf, e->msg.payload_len);
+}
+
 static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* st) {
     uint32_t* chunk = malloc(CHUNK * 4);
     MerossDecoder* dec = malloc(sizeof(MerossDecoder));
@@ -341,8 +358,8 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
     float floor[CH_COUNT], peak = -200;
     for(size_t i = 0; i < CH_COUNT; i++)
         floor[i] = -90;
-    size_t ch = 0, reply_ch = CH_ACK;
-    bool locked = false, decoded = false, to_ack = false;
+    size_t ch = 0, hub_ch = CH_HUB, other_ch = 0, reply_ch = CH_HUB;
+    bool locked = false, decoded = false, to_ack = false, hub_turn = false;
     uint32_t loops = 0, last_strong = 0, lock_start = 0, last_ui = 0;
     uint32_t hold_until = 0, last_alive = furi_get_tick();
 
@@ -355,7 +372,13 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
                 hold_until = now + 150;
                 hopping = to_ack = locked = false;
             } else {
-                ch = (ch + 1) % CH_COUNT;
+                hub_turn = !hub_turn;
+                if(!hub_turn) {
+                    do {
+                        other_ch = (other_ch + 1) % CH_COUNT;
+                    } while(other_ch == hub_ch);
+                }
+                ch = hub_turn ? hub_ch : other_ch;
             }
             subghz_devices_idle(dev);
             subghz_devices_set_frequency(dev, channels[ch]);
@@ -367,7 +390,7 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
 
         float rssi = subghz_devices_get_rssi(dev);
         now = furi_get_tick();
-        if(rssi > floor[ch] + 12) {
+        if(rssi > floor[ch] + (locked ? HOLD_DB : START_DB)) {
             if(!locked) {
                 locked = true;
                 decoded = false;
@@ -385,13 +408,21 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
             size_t n = furi_stream_buffer_receive(a->stream, chunk, CHUNK * 4, 2) / 4;
             for(size_t i = 0; i < n && !to_ack; i++) {
                 if(locked && a->raw_count < RAW_MAX) a->raw[a->raw_count++] = chunk[i];
+                uint32_t damaged = dec->damaged;
+                int level = (int)(peak > -200 ? peak : rssi);
                 if(meross_feed(dec, chunk[i] >> 31, chunk[i] & 0x7FFFFFFF, msg)) {
-                    handle_msg(a, msg, channels[ch], (int)(peak > -200 ? peak : rssi));
+                    handle_msg(a, msg, channels[ch], level);
+                    if(msg->type == MerossTypeAck) hub_ch = ch;
                     decoded = true;
                     last_ui = 0;
                     to_ack = msg->type == MerossTypeReport || msg->type == MerossTypeBroadcast;
                     // Pairing is answered on the channel of the broadcast
-                    reply_ch = msg->type == MerossTypeReport ? CH_ACK : ch;
+                    reply_ch = msg->type == MerossTypeReport ? hub_ch : ch;
+                } else if(dec->damaged != damaged) {
+                    handle_damaged(a, dec, channels[ch], level);
+                    decoded = true;
+                    to_ack = dec->buf[0] > 0x13; // longer than an answer, so it may get one
+                    reply_ch = hub_ch;
                 }
             }
         }
