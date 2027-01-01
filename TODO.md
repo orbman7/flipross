@@ -11,8 +11,8 @@ toolkit. Nothing of this was tried: no Meross message was ever sent with a Flipp
 Rules for all of it:
 
 - Listening stays the default. Sending starts only when the user chooses it, and the screen shows it.
-- Show a warning before the first sending, and in the README: use it only in a safe environment, with
-  the approval of the owner of the devices.
+- The README says to use it only in a safe environment, with the approval of the owner of the devices.
+  No warnings in the app: users of a Flipper are expected to know what they do.
 - Only for the user's own devices. A virtual device gets its own ID, never one that was received, as a
   false "dry" could hide a real alarm. The only exceptions are the tests below and replacing
   one's own broken hub.
