@@ -8,7 +8,7 @@ cover all Meross products with this radio, such as door, temperature and smoke s
 sprinkler timers. Until then the app shows them as unknown and records their data for analysis.
 
 <img src="screenshots/ss0.png" width="256" alt="List of the devices">
-<img src="screenshots/ss1.png" width="256" alt="Details of a leak sensor">
+<img src="screenshots/ss1.png" width="256" alt="Details of a leak sensor without an answer from its hub">
 <img src="screenshots/ss2.png" width="256" alt="Details of a sensor known through its hub">
 <img src="screenshots/ss3.png" width="256" alt="Details of a silent sensor of unknown type">
 
@@ -17,6 +17,7 @@ The screenshots show invented devices.
 - Lists **hubs and sensors**, and shows which are **active**: state, time since the last message, and signal.
 - Also lists sensors out of reach of the Flipper, if it hears the hub answer them.
 - Shows the last message of each device, with its raw data.
+- Warns when a sensor gets **no answer from its hub**.
 - Vibrates when a leak sensor becomes wet.
 - Saves all messages, and unknown signals, to the SD card.
 
@@ -27,7 +28,7 @@ project and is still a work in progress.
 
 | Device | Shown |
 | --- | --- |
-| Leak sensor MS400 | wet or dry |
+| Leak sensor MS400 | wet or dry, buzzer setting, probable battery level |
 | Hub | its acknowledgements |
 | Other sensors | `?` or `ON?`/`OFF?`, and the raw bytes, as their format is unknown |
 
@@ -57,16 +58,20 @@ Each line shows the ID, the state, the time since the device last sent something
 | Filled dot | **Active**: it has sent something in the last 11 minutes. An MS400 can miss two of its regular reports before this ends. |
 | Empty circle, `silent` | Nothing for longer than that. It may be out of reach, off, or of a type that rarely sends. |
 | `hub` instead of dBm | The Flipper did not receive its last message, but heard the hub answer it. So the sensor works and has contact with the hub. |
+| `!`, and `No hub answer` in the top line | The sensor repeats its report and no answer of the hub was heard: the hub is probably off or out of its reach. |
 | `DRY?`, `WET?` | The last state received, which may have changed since. |
 
 A hub counts as active when it answers a sensor. The top line shows how many devices are active, and counts valid messages
 and unknown signals (`unk`). The list starts empty each time the app is opened.
 
+The details of an MS400 also show whether its buzzer is on. The app shows a new setting when
+the hub sends it to the sensor, which is at the next report, so after up to 5 minutes. `batt.` is a raw number, probably of the battery: the higher, the fuller. Values from 27 to 36 were seen so far.
+
 ## Files
 
 In `apps_data/flipross/` on the SD card:
 
-- `messages.csv`: every valid message with time, frequency, signal, IDs, type and raw payload. `DAMAGED` marks a Meross
+- `messages.csv`: every valid message with time, frequency, signal, IDs, type, raw payload and the whole frame. `DAMAGED` marks a Meross
   message with bit errors, usually from a device almost out of reach, with the raw bytes of the whole frame.
 - `unknown.bin`: signals with the bit rate of Meross that could not be decoded, up to 4 MB. The format is described in
   [flipross.c](flipross.c).

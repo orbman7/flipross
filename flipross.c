@@ -22,7 +22,9 @@
 #define START_DB     7 // a signal starts
 #define HOLD_DB      4 // it continues, so that a weak message is not cut
 #define RAW_MIN_MS   10 // shorter signals are ignored
-#define MAX_PENDING  8
+// After an answer of the hub, stay on its channel: it may have more to say, such as a new setting
+#define LISTEN_MS    1500
+#define MAX_PENDING  12
 #define ROWS         5
 #define ALIVE_MS     (10 * 60 * 1000)
 
@@ -95,6 +97,10 @@ static const char* state_name(const MerossDevice* x, uint32_t now) {
     return x->state ? "WET" : "DRY";
 }
 
+static bool no_answer(const MerossDevice* x, uint32_t now) {
+    return x->no_answer && meross_active(x, now);
+}
+
 static const char* kind_name(MerossKind k) {
     if(k == MerossKindHub) return "Hub";
     if(k == MerossKindLeak) return "Leak sensor MS400";
@@ -113,14 +119,29 @@ static void draw_details(Canvas* c, const MerossDevice* x) {
     fmt_age(age, sizeof(age), meross_age(x, now));
     if(!meross_active(x, now))
         snprintf(s, sizeof(s), "SILENT for %s", age);
+    else if(x->no_answer)
+        snprintf(s, sizeof(s), "NO HUB ANSWER, %s ago", age);
     else
         snprintf(s, sizeof(s), "Active, %s %s ago", meross_via_hub(x) ? "via hub" : "heard", age);
     canvas_draw_str(c, 0, 21, s);
-    canvas_draw_str(c, 0, 31, kind_name(x->kind));
+    if(x->kind == MerossKindLeak && x->level >= 0) // the battery is not verified
+        snprintf(
+            s,
+            sizeof(s),
+            "MS400, buzzer %s, batt. %d?",
+            x->buzzer < 0 ? "?" :
+            x->buzzer     ? "on" :
+                            "off",
+            x->level);
+    else
+        snprintf(s, sizeof(s), "%s", kind_name(x->kind));
+    canvas_draw_str(c, 0, 31, s);
     if(!x->heard) {
         canvas_draw_str(c, 0, 41, "Only known from its hub");
         snprintf(s, sizeof(s), "%08lX, never received", x->peer);
         canvas_draw_str(c, 0, 51, s);
+        if(x->buzzer >= 0) // only verified for the MS400
+            canvas_draw_str(c, 0, 62, x->buzzer ? "Buzzer on?" : "Buzzer off?");
         return;
     }
     snprintf(
@@ -149,14 +170,21 @@ static void draw_list(Canvas* c, const App* a) {
     char s[48];
     uint32_t now = furi_get_tick();
     const MerossDevices* d = &a->devices;
-    int active_count = 0;
-    for(int i = 0; i < d->count; i++)
+    int active_count = 0, no_answer_count = 0;
+    for(int i = 0; i < d->count; i++) {
         active_count += meross_active(&d->items[i], now);
+        no_answer_count += no_answer(&d->items[i], now);
+    }
     canvas_set_font(c, FontSecondary);
-    snprintf(s, sizeof(s), "Active %d of %u", active_count, d->count);
-    canvas_draw_str(c, 0, 8, s);
-    snprintf(s, sizeof(s), "msg %lu  unk %lu", a->messages, a->unknown);
-    canvas_draw_str_aligned(c, 127, 8, AlignRight, AlignBottom, s);
+    if(no_answer_count) {
+        snprintf(s, sizeof(s), "! No hub answer: %d of %u", no_answer_count, d->count);
+        canvas_draw_str(c, 0, 8, s);
+    } else {
+        snprintf(s, sizeof(s), "Active %d of %u", active_count, d->count);
+        canvas_draw_str(c, 0, 8, s);
+        snprintf(s, sizeof(s), "msg %lu  unk %lu", a->messages, a->unknown);
+        canvas_draw_str_aligned(c, 127, 8, AlignRight, AlignBottom, s);
+    }
     canvas_draw_line(c, 0, 10, 127, 10);
     if(!d->count) {
         canvas_draw_str(c, 2, 28, "Listening, never transmitting");
@@ -177,7 +205,13 @@ static void draw_list(Canvas* c, const App* a) {
             canvas_draw_circle(c, 4, y - 4, 3);
         snprintf(s, sizeof(s), "%08lX", x->id);
         canvas_draw_str(c, 11, y, s);
-        canvas_draw_str(c, 58, y, active ? state_name(x, now) : "silent");
+        snprintf(
+            s,
+            sizeof(s),
+            "%s%s",
+            active ? state_name(x, now) : "silent",
+            no_answer(x, now) ? " !" : "");
+        canvas_draw_str(c, 58, y, s);
         fmt_age(s, sizeof(s), meross_age(x, now));
         canvas_draw_str_aligned(c, 105, y, AlignRight, AlignBottom, s);
         if(meross_via_hub(x))
@@ -233,7 +267,7 @@ static void set_error(App* a, bool error) {
 }
 
 static void log_line(App* a, Storage* st, const char* line) {
-    static const char head[] = "time,event,freq_khz,rssi,src,dst,type,payload\n";
+    static const char head[] = "time,event,freq_khz,rssi,src,dst,type,payload,frame\n";
     File* f = storage_file_alloc(st);
     bool ok = storage_file_open(f, CSV_PATH, FSAM_WRITE, FSOM_OPEN_APPEND);
     if(ok && storage_file_size(f) == 0)
@@ -269,7 +303,7 @@ static const char* event_name(const MerossMsg* m) {
 }
 
 static void log_message(App* a, Storage* st, const Pending* e) {
-    char line[96 + 3 * MEROSS_MAX_FRAME];
+    char line[96 + 5 * MEROSS_MAX_FRAME];
     int n = fmt_time(line, sizeof(line), e->ts);
     if(e->damaged)
         n += snprintf(line + n, sizeof(line) - n, ",DAMAGED,%lu,%d,,,,", e->freq / 1000, e->rssi);
@@ -286,6 +320,9 @@ static void log_message(App* a, Storage* st, const Pending* e) {
             e->msg.type);
     for(int i = 0; i < e->msg.payload_len; i++)
         n += snprintf(line + n, sizeof(line) - n, i ? " %02x" : "%02x", e->msg.payload[i]);
+    n += snprintf(line + n, sizeof(line) - n, ",");
+    for(int i = 0; i < e->msg.frame_len; i++)
+        n += snprintf(line + n, sizeof(line) - n, "%02x", e->msg.frame[i]);
     snprintf(line + n, sizeof(line) - n, "\n");
     log_line(a, st, line);
 }
@@ -368,8 +405,8 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
         bool hopping = !locked && now >= hold_until;
         if(hopping || to_ack) {
             if(to_ack) { // wait on the reply channel; repeats of the report come 600+ ms later
+                if(ch != reply_ch || (int32_t)(hold_until - now) < 150) hold_until = now + 150;
                 ch = reply_ch;
-                hold_until = now + 150;
                 hopping = to_ack = locked = false;
             } else {
                 hub_turn = !hub_turn;
@@ -418,11 +455,13 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
                     to_ack = msg->type == MerossTypeReport || msg->type == MerossTypeBroadcast;
                     // Pairing is answered on the channel of the broadcast
                     reply_ch = msg->type == MerossTypeReport ? hub_ch : ch;
+                    if(!to_ack) hold_until = now + LISTEN_MS;
                 } else if(dec->damaged != damaged) {
                     handle_damaged(a, dec, channels[ch], level);
                     decoded = true;
                     to_ack = dec->buf[0] > 0x13; // longer than an answer, so it may get one
                     reply_ch = hub_ch;
+                    if(!to_ack) hold_until = now + LISTEN_MS;
                 }
             }
         }
@@ -437,7 +476,8 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
             }
         }
 
-        if(!locked && !to_ack && now >= hold_until) {
+        bool full = a->pending_count > MAX_PENDING - 3; // save now, even if something is missed
+        if(!locked && !to_ack && (now >= hold_until || full)) {
             for(int i = 0; i < a->pending_count; i++)
                 log_message(a, st, &a->pending[i]);
             a->pending_count = 0;

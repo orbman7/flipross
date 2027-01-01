@@ -16,11 +16,12 @@
 #define S2  0x10200002u
 
 static MerossMsg report(uint32_t src, uint8_t state) {
-    return (MerossMsg){HUB, src, MerossTypeReport, {0xD6, state, 0x79, 0x82, 0xAD, 0x7D, 0xAE}, 7};
+    return (MerossMsg){
+        HUB, src, MerossTypeReport, {0xD6, state, 0x79, 0x82, 0xAD, 0x7D, 0xAE}, 7, {0}, 0};
 }
 
 static MerossMsg answer(uint32_t dst, uint8_t type) {
-    return (MerossMsg){dst, HUB, type, {0xCD}, 1};
+    return (MerossMsg){dst, HUB, type, {0xCD}, 1, {0}, 0};
 }
 
 // Runs the same story from different start times, also across the wrap of the clock
@@ -64,7 +65,41 @@ static void story(uint32_t t) {
     CHECK(meross_active(s2, t + 2000001) && hub->count == 4);
 }
 
+// A sensor repeats its report when the hub does not answer
+static void hub_lost(uint32_t t) {
+    MerossDevices d = {0};
+    MerossMsg dry = report(S1, 0xD5), wet = report(S1, 0xD4), ack = answer(S1, MerossTypeAck);
+    meross_devices_update(&d, &dry, 434750000, -70, t);
+    MerossDevice* s = &d.items[0];
+    CHECK(!s->no_answer && s->buzzer == 1 && s->level == 27); // one report alone proves nothing
+    meross_devices_update(&d, &dry, 434750000, -70, t + 1000);
+    CHECK(s->no_answer);
+    meross_devices_update(&d, &dry, 434750000, -70, t + 2000);
+    CHECK(s->no_answer);
+    meross_devices_update(&d, &ack, 434750000, -55, t + 2070); // the last try was answered
+    CHECK(!s->no_answer);
+
+    meross_devices_update(&d, &dry, 434750000, -70, t + 306000);
+    meross_devices_update(&d, &wet, 434750000, -70, t + 307000); // a change is not a repeat
+    CHECK(!s->no_answer);
+    meross_devices_update(&d, &wet, 434750000, -70, t + 308000);
+    CHECK(s->no_answer);
+    wet.payload[6] = 0xAF;
+    meross_devices_update(&d, &wet, 434750000, -70, t + 612000); // single again: answered
+    CHECK(!s->no_answer && s->buzzer == 0);
+    ack.frame_len = 21; // the hub sends a new setting
+    ack.frame[18] = 0x0F;
+    meross_devices_update(&d, &ack, 434750000, -55, t + 612070);
+    CHECK(s->buzzer == 1);
+    ack.dst = S2; // also for a sensor that was never received itself
+    ack.frame[18] = 0x0E;
+    meross_devices_update(&d, &ack, 434750000, -55, t + 613000);
+    CHECK(!d.items[2].heard && d.items[2].buzzer == 0 && s->buzzer == 1);
+}
+
 int main(void) {
+    hub_lost(0);
+    hub_lost(0xFFFFFFFFu - 1500);
     story(0);
     story(123456789);
     story(0xFFFFFFFFu - 200000); // the clock wraps in the middle

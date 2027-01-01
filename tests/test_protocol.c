@@ -62,15 +62,21 @@ int main(void) {
     CHECK(
         m.dst == 0xA0000001 && m.src == 0x10200001 && m.payload_len == 7 &&
         !memcmp(m.payload, wet, 7));
+    CHECK(m.frame_len == n && !memcmp(m.frame, f, n));
+    CHECK(meross_buzzer(&m) == 1 && meross_level(&m) == 27);
     CHECK(meross_state(&m) == 1 && meross_kind(&m) == MerossKindLeak);
     CHECK(send(&d, f, n, 80, 103600, &m) == 1); // bit rate slightly off
     CHECK(send(&d, f, n, 80, 104700, &m) == 1);
 
     n = build(f, 0xA0000001, 0x10200001, MerossTypeReport, dry, 7);
     CHECK(send(&d, f, n, 140, 104167, &m) == 1 && meross_state(&m) == 0);
+    dry[6] = 0xAF;
+    n = build(f, 0xA0000001, 0x10200001, MerossTypeReport, dry, 7);
+    CHECK(send(&d, f, n, 140, 104167, &m) == 1 && meross_buzzer(&m) == 0);
     n = build(f, 0x10200001, 0xA0000001, MerossTypeAck, ack, 1);
     CHECK(n == 21 && send(&d, f, n, 80, 104167, &m) == 1);
     CHECK(meross_kind(&m) == MerossKindHub && meross_state(&m) == -1);
+    CHECK(meross_buzzer(&m) == 1 && meross_level(&m) == -1);
     n = build(f, 0xA0000001, 0x10200002, MerossTypeReport, other, 4);
     CHECK(send(&d, f, n, 80, 104167, &m) == 1 && meross_kind(&m) == MerossKindSensor);
 
@@ -93,7 +99,7 @@ int main(void) {
     meross_decoder_reset(&d);
     CHECK(send(&d, f, n, 80, 104167, &m) == 1);
     // The test frames of docs/protocol.md
-    static const uint8_t doc[5][MEROSS_MAX_FRAME] = {
+    static const uint8_t doc[6][MEROSS_MAX_FRAME] = {
         {0x19, 0x33, 0xe9, 0x00, 0x00, 0x01, 0x10, 0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
          0x00, 0x00, 0x19, 0x64, 0x0f, 0xd6, 0xd4, 0x79, 0x82, 0xad, 0x7d, 0xae, 0x11},
         {0x19, 0x33, 0xe9, 0x00, 0x00, 0x01, 0x10, 0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
@@ -103,12 +109,15 @@ int main(void) {
         {0x15, 0x33, 0xff, 0xff, 0xff, 0xff, 0x10, 0x20, 0x00, 0x01, 0x00, 0x00,
          0x00, 0x00, 0x00, 0x00, 0x15, 0x66, 0x0f, 0xcd, 0xd7, 0x7d, 0x93},
         {0x13, 0x33, 0x10, 0x20, 0x00, 0x01, 0xe9, 0x00, 0x00, 0x01, 0x00,
-         0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0x67, 0x0f, 0xcc, 0xfc},
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0x67, 0x0d, 0xcc, 0xd6},
+        {0x13, 0x33, 0x10, 0x20, 0x00, 0x01, 0xe9, 0x00, 0x00, 0x01, 0x00,
+         0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0x65, 0x0e, 0xcd, 0x38},
     };
-    static const int states[] = {1, 0, -1, -1, -1};
-    for(int i = 0; i < 4; i++)
+    static const int states[] = {1, 0, -1, -1, -1, -1};
+    static const int buzzers[] = {1, 1, 1, -1, -1, 0};
+    for(int i = 0; i < 6; i++)
         CHECK(
             send(&d, doc[i], doc[i][0] + 2u, 80, 104167, &m) == 1 &&
-            meross_state(&m) == states[i]);
+            meross_state(&m) == states[i] && meross_buzzer(&m) == buzzers[i]);
     printf("ok\n");
 }

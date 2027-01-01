@@ -8,14 +8,20 @@
 #define MEROSS_ACTIVE_MS   (11 * 60 * 1000)
 // An answer that comes later than this belongs to a message that was not received
 #define MEROSS_ANSWER_MS   500
+// A sensor without an answer repeats its report after about 1 s, up to two times
+#define MEROSS_REPEAT_MS   3000
 
 typedef struct {
     uint32_t id, peer, count, freq;
-    uint32_t heard_at, answered_at;
+    uint32_t heard_at, answered_at, reported_at;
     bool heard; // received directly
+    bool reported; // a report was received directly
     bool answered; // a hub answered it, so it has sent something
+    bool no_answer; // it repeats its report, and no answer was heard since
     MerossKind kind;
     int8_t state; // 1 active, 0 idle, -1 unknown
+    int8_t buzzer; // newest setting, of the sensor or its hub: 1 on, 0 off, -1 unknown
+    int16_t level; // see meross_level
     int16_t rssi;
     MerossMsg last; // last message received directly
 } MerossDevice;
@@ -48,7 +54,8 @@ static inline MerossDevice* meross_find(MerossDevices* d, uint32_t id) {
     MerossDevice* x = &d->items[d->count++];
     memset(x, 0, sizeof(*x));
     x->id = id;
-    x->state = -1;
+    x->state = x->buzzer = -1;
+    x->level = -1;
     return x;
 }
 
@@ -67,7 +74,13 @@ static inline bool meross_devices_update(
         if(m->type == MerossTypeReport) {
             int state = meross_state(m);
             wet = kind == MerossKindLeak && state == 1 && x->state != 1;
+            bool repeat = x->reported && now - x->reported_at < MEROSS_REPEAT_MS;
+            x->no_answer = repeat && state == x->state;
+            x->reported = true;
+            x->reported_at = now;
             x->state = (int8_t)state;
+            x->buzzer = (int8_t)meross_buzzer(m);
+            x->level = (int16_t)meross_level(m);
         }
         x->heard = true;
         x->heard_at = now;
@@ -83,6 +96,8 @@ static inline bool meross_devices_update(
             if(x->kind == MerossKindUnknown) x->kind = MerossKindSensor;
             x->answered = true;
             x->answered_at = now;
+            x->no_answer = false;
+            if(meross_buzzer(m) >= 0) x->buzzer = (int8_t)meross_buzzer(m);
             if(!x->heard) x->peer = m->src;
         }
     }

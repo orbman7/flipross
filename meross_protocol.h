@@ -18,6 +18,8 @@ typedef struct {
     uint8_t type;
     uint8_t payload[MEROSS_MAX_FRAME];
     uint8_t payload_len;
+    uint8_t frame[MEROSS_MAX_FRAME]; // everything after the sync word, for analysis
+    uint8_t frame_len;
 } MerossMsg;
 
 typedef struct {
@@ -78,6 +80,8 @@ static inline bool meross_push_bit(MerossDecoder* d, bool bit, MerossMsg* out) {
         out->type = d->buf[17];
         out->payload_len = (uint8_t)(total - 20);
         memcpy(out->payload, d->buf + 19, out->payload_len);
+        out->frame_len = (uint8_t)total;
+        memcpy(out->frame, d->buf, total);
     } else if(header) {
         d->damaged++;
     }
@@ -115,4 +119,17 @@ static inline MerossKind meross_kind(const MerossMsg* m) {
 static inline int meross_state(const MerossMsg* m) {
     if(m->type != MerossTypeReport || m->payload_len < 2) return -1;
     return m->payload[1] == 0xD4 ? 1 : m->payload[1] == 0xD5 ? 0 : -1;
+}
+
+// Buzzer setting of a leak sensor: 1 on, 0 off, -1 unknown. The hub sends it in each acknowledgement,
+// and the sensor confirms it in its next report.
+static inline int meross_buzzer(const MerossMsg* m) {
+    if(m->type == MerossTypeAck) return m->frame_len > 18 ? m->frame[18] & 1 : -1;
+    if(meross_kind(m) != MerossKindLeak) return -1;
+    return m->payload[6] == 0xAE ? 1 : m->payload[6] == 0xAF ? 0 : -1;
+}
+
+// Probably the battery of a leak sensor, in an unknown unit (seen: 27-36), -1 if unknown
+static inline int meross_level(const MerossMsg* m) {
+    return meross_kind(m) == MerossKindLeak ? m->payload[0] ^ 0xCD : -1;
 }
