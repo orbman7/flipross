@@ -4,8 +4,8 @@ An unofficial **Flipper Zero** app that receives **Meross** sensors and hubs wit
 radio (434 MHz), without the internet, an account or extra hardware. It only listens and never transmits.
 
 **This is an early version.** Only the water leak sensor MS400 and its hub were received so far. The goal is to
-cover all Meross products with this radio, such as door, temperature and smoke sensors, radiator valves and
-sprinkler timers. Until then the app shows them as unknown and records their data for analysis.
+cover all Meross products that the Flipper can receive, such as door, temperature and smoke sensors, radiator valves
+and sprinkler timers, and compatible devices of other brands. Until then the app shows them as unknown and records their data for analysis.
 
 <img src="screenshots/ss0.png" width="256" alt="List of the devices">
 <img src="screenshots/ss1.png" width="256" alt="Details of a leak sensor without an answer from its hub">
