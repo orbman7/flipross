@@ -46,8 +46,10 @@ clear as possible, and always up to date:
 - **Privacy:** the repository is public. No real device IDs, MAC addresses, sensor names, places or
   recordings in code, tests, documents, screenshots or commit messages. An ID can also hide in the
   raw bytes of a frame. Use invented IDs, as in the tests (hub `E9000001`, sensor `10200001`), and
-  calculate the checksum again. The user keeps recordings and private notes outside git, so ask for
-  them when needed.
+  calculate the checksum again.
+- **Recordings** and private notes are in the owner's private repository `orbman7/captures`, with
+  detailed ideas on the open questions in `meross/hypotheses.md`. If you have access, follow its
+  `AGENTS.md` and read `meross/README.md` before analysing recordings. Otherwise ask the user.
 
 ## Code
 
@@ -94,8 +96,8 @@ Call it experimental until it was compared with the Meross app.
 2. Both tests from the [README](README.md#build-and-test), with `-fsanitize=address,undefined` as in
    `.github/workflows/build.yml`.
 3. `ufbt` must build without warnings. GitHub builds with the official SDK (release channel).
-4. After a change of the decoder, replay the user's recordings, if available: the same messages must
-   come out as before.
+4. After a change of the decoder, replay the raw recordings in `captures`, if you have access: the
+   same messages must come out as from its `meross/tools/analyse.py`.
 5. If a Flipper is connected, `ufbt launch`, then look at the changed screens. Ask first if another
    app is running, do not delete the user's data, and remove what you added for a test.
 
