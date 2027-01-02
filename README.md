@@ -86,7 +86,7 @@ version.
 
 ```bash
 ufbt          # build into dist/
-ufbt launch   # build, install and start
+ufbt launch   # build, install and start; closes a running Flipross first
 
 # tests on a PC
 gcc -std=c11 -Wall -Wextra -Werror -O1 -o /tmp/test_protocol tests/test_protocol.c && /tmp/test_protocol

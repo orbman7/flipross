@@ -499,12 +499,21 @@ static void radio_loop(App* a, const SubGhzDevice* dev, ViewPort* vp, Storage* s
     free(chunk);
 }
 
+// "loader close" on the command line
+static bool signal_cb(uint32_t signal, void* arg, void* ctx) {
+    UNUSED(arg);
+    if(signal != FuriSignalExit) return false;
+    ((App*)ctx)->stop = true;
+    return true;
+}
+
 int32_t flipross_app(void* p) {
     UNUSED(p);
     App* a = malloc(sizeof(App));
     a->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     a->stream = furi_stream_buffer_alloc(4096 * 4, 64);
     a->notif = furi_record_open(RECORD_NOTIFICATION);
+    furi_thread_set_signal_callback(furi_thread_get_current(), signal_cb, a);
 
     ViewPort* vp = view_port_alloc();
     view_port_draw_callback_set(vp, draw_cb, a);
@@ -542,6 +551,7 @@ int32_t flipross_app(void* p) {
     }
     subghz_devices_deinit();
 
+    furi_thread_set_signal_callback(furi_thread_get_current(), NULL, NULL);
     gui_remove_view_port(gui, vp);
     view_port_free(vp);
     furi_record_close(RECORD_GUI);
