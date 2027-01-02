@@ -17,7 +17,7 @@ Each statement has a mark for how sure it is:
 
 The measurements come from two MS400 leak sensors and one MSH300HK hub (hardware 4.0.0, firmware 4.5.53 after
 the upgrade) in Europe, recorded with a Flipper Zero on
-31 December 2026 and 1 January 2027: more than 400 valid frames, before and after a firmware upgrade of the hub. All IDs in this document are
+31 December 2026 to 2 January 2027: more than 400 valid frames, before and after a firmware upgrade of the hub. All IDs in this document are
 invented, except those quoted from published sources.
 
 Contents: [1 Overview](#1-overview) · [2 Radio](#2-radio-layer) · [3 Frame](#3-frame) ·
@@ -50,6 +50,11 @@ Contents: [1 Overview](#1-overview) · [2 Radio](#2-radio-layer) · [3 Frame](#3
 | Transmit power | at most 10 mW (10 dBm) in the EU manuals | [P] |
 
 At 10 kbit/s, a receiver gains bits in the long run of zeros in the header, and the checksum fails.
+
+**Signal strength.** In the same place, the hub was received much stronger than the sensors: the median difference was 14 dB for one
+sensor and 19 dB for the other. [C] For short periods, one sensor was as strong as the hub. The distances were not the same, so how much of
+it comes from the devices is not known. A better antenna and mains power of the hub are possible reasons. [G] So farther away, a receiver
+often hears only the acknowledgements. They show which sensor has sent something, but not its state. [C]
 
 **Channels.** The FCC reports list five channels, 250 kHz apart. [P]
 

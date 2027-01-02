@@ -57,7 +57,7 @@ Each line shows the ID, the state, the time since the device last sent something
 | --- | --- |
 | Filled dot | **Active**: it has sent something in the last 11 minutes. An MS400 can miss two of its regular reports before this ends. |
 | Empty circle, `silent` | Nothing for longer than that. It may be out of reach, off, or of a type that rarely sends. |
-| `hub` instead of dBm | The Flipper did not receive its last message, but heard the hub answer it. So the sensor works and has contact with the hub. |
+| `hub` instead of dBm | The Flipper did not receive its last message, but heard the hub answer it. So the sensor works and has contact with the hub. This is common farther away, as the hub is usually received better. |
 | `!`, and `No hub answer` in the top line | The sensor repeats its report and no answer of the hub was heard: the hub is probably off or out of its reach. |
 | `DRY?`, `WET?` | The last state received, which may have changed since. |
 
